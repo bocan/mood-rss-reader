@@ -262,8 +262,8 @@ importers:
         specifier: 0.18.15
         version: 0.18.15
       node-html-parser:
-        specifier: 9.0.14
-        version: 9.0.14
+        specifier: 9.0.15
+        version: 9.0.15
       postgres:
         specifier: 4.2.0
         version: 4.2.0
@@ -4185,8 +4185,8 @@ packages:
   natural-compare@1.4.0:
     resolution: {integrity: sha512-OWND8ei3VtNC9h7V60qff3SVobHr996CTwgxubgyQYEpg290h9J0buyECNNJexkFm5sOajh5G116RYA1c8ZMSw==}
 
-  node-html-parser@9.0.14:
-    resolution: {integrity: sha512-nkPm5km+NNUHiLU04EELU2/W2fFnFLewdDvCknstsqCXlt+2wEXEBLmYZvRBWNLeOGR8K6wur+7HJ+2WgTaHlw==}
+  node-html-parser@9.0.15:
+    resolution: {integrity: sha512-iKeexJ+n6H0OcN4+1Q9NRcy6K3PJcOoGD2NeS+4pa40Xoz8iRkrbqd1k7zjnBAN4z8dP4jfk4FvxuuU2FkCScw==}
 
   node-releases@2.0.51:
     resolution: {integrity: sha512-wRNIrw4DmVLKQlbgOMdkMx27Wrpzes2hh5Jtbi2bjPd+4wJstWIqP5A+lscnqbm0xxmT5Bpg8Lec5ItEBwx6BQ==}
@@ -8993,7 +8993,7 @@ snapshots:
 
   natural-compare@1.4.0: {}
 
-  node-html-parser@9.0.14:
+  node-html-parser@9.0.15:
     dependencies:
       css-select: 5.2.2
       entities: 8.1.0
