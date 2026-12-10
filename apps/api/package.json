@@ -34,7 +34,7 @@
     "fastify": "5.12.8",
     "linkedom": "0.18.15",
     "node-html-parser": "9.0.17",
-    "postgres": "4.2.0",
+    "postgres": "4.3.0",
     "rss-parser": "3.13.0",
     "sanitize-html": "2.18.2",
     "undici": "8.14.1",
