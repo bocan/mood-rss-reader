@@ -2,6 +2,8 @@
 
 A calm, self-hosted RSS reader for people who miss the old web.
 
+<img width="1652" height="1019" alt="Screenshot 2026-12-12 at 23 58 33" src="https://github.com/user-attachments/assets/f4347005-883d-459d-8161-69502e250fc0" />
+
 There is no algorithm here. No ranking, no "For You", no engagement bait.
 Just the sites you chose to follow, in the order they published, in a quiet
 interface that gets out of your way. It runs as a single container next to a
