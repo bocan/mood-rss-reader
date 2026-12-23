@@ -1,12 +1,13 @@
 import type { IncomingHttpHeaders } from 'node:http';
 import type { ArticleEmbeddable } from '@rss/shared';
-import { Agent, interceptors, request } from 'undici';
+import { request } from 'undici';
+import { dispatcher } from './http-dispatcher.js';
 import { BROWSER_LIKE_USER_AGENT } from './user-agent.js';
 
 const TIMEOUT_MS = 10_000;
 
 // Article URLs often redirect; the headers that count are the last page's.
-const dispatcher = new Agent().compose(interceptors.redirect({ maxRedirections: 5 }));
+// The shared dispatcher follows the redirects.
 
 type FrameBlock = NonNullable<ArticleEmbeddable['reason']>;
 

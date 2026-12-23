@@ -3,10 +3,11 @@ import { transientRetryDelaySec, type FeedCandidate } from '@rss/shared';
 import { and, eq, inArray, or, sql } from 'drizzle-orm';
 import { parse } from 'node-html-parser';
 import Parser from 'rss-parser';
-import { Agent, interceptors, request } from 'undici';
+import { request } from 'undici';
 import { db } from '../db/index.js';
 import { articles, feeds } from '../db/schema.js';
 import { errorMessage } from './error-message.js';
+import { dispatcher } from './http-dispatcher.js';
 import {
   extractText,
   htmlToText,
@@ -25,11 +26,6 @@ type NewArticleInsert = typeof articles.$inferInsert;
 // Single shared parser instance (used here and, indirectly, by the worker).
 const parser = new Parser({ timeout: 15_000 });
 type ParsedFeed = Awaited<ReturnType<typeof parser.parseString>>;
-
-// undici's request() does not follow redirects on its own; the redirect
-// interceptor adds that. A homepage often 301s to its canonical host, and
-// feed URLs frequently redirect, so following them is required for discovery.
-const dispatcher = new Agent().compose(interceptors.redirect({ maxRedirections: 5 }));
 
 // Content types that indicate a URL is already a feed, not an HTML page.
 const FEED_CONTENT_TYPES = [
@@ -67,8 +63,7 @@ function firstHeader(value: string | string[] | undefined): string | undefined {
 
 /**
  * Low-level GET used by every fetch below so the user-agent, redirect handling,
- * and body read are consistent. undici's request() does NOT follow redirects
- * unless maxRedirections is passed.
+ * and body read are consistent. The shared dispatcher follows redirects.
  */
 async function httpGet(
   url: string,
