@@ -1,10 +1,11 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { XMLParser } from 'fast-xml-parser';
-import { Agent, interceptors, request } from 'undici';
+import { request } from 'undici';
 import { db } from '../db/index.js';
 import { feeds } from '../db/schema.js';
 import { env } from '../env.js';
+import { dispatcher } from './http-dispatcher.js';
 import { USER_AGENT } from './user-agent.js';
 
 /**
@@ -21,8 +22,6 @@ export const LEASE_SECONDS_REQUESTED = 604_800; // 7 days
 export const WEBSUB_ACTIVE_POLL_FLOOR_SEC = 21_600; // 6 hours
 /** Renew leases that expire within this window (checked every worker tick). */
 export const RENEW_WINDOW_SEC = 12 * 3600;
-
-const dispatcher = new Agent().compose(interceptors.redirect({ maxRedirections: 5 }));
 
 // --- Discovery ------------------------------------------------------------
 

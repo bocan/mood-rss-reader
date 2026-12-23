@@ -1,14 +1,11 @@
 import { Readability } from '@mozilla/readability';
 import { parseHTML } from 'linkedom';
-import { Agent, interceptors, request } from 'undici';
+import { request } from 'undici';
+import { dispatcher } from './http-dispatcher.js';
 import { sanitizeArticleHtml } from './sanitize.js';
 import { BROWSER_LIKE_USER_AGENT } from './user-agent.js';
 
 const FETCH_TIMEOUT_MS = 15_000; // matches rss-parser's timeout in poll.ts
-
-// undici's request() does not follow redirects on its own (see feed-fetch.ts);
-// article URLs frequently redirect, so opt in via the redirect interceptor.
-const dispatcher = new Agent().compose(interceptors.redirect({ maxRedirections: 5 }));
 
 // Readability's types reference the DOM `Document`, which the API tsconfig does
 // not load; borrow the exact constructor parameter type instead of naming it.
