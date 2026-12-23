@@ -14,7 +14,11 @@ beforeAll(async () => {
       res.writeHead(301, { location: '/new' }).end();
       return;
     }
-    res.end(`ok ${req.url}`);
+    if (req.url !== '/new') {
+      res.writeHead(404).end();
+      return;
+    }
+    res.end('ok /new');
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
