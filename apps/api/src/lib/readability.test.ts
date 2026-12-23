@@ -7,6 +7,13 @@ interface RespSpec {
 }
 const responses = vi.hoisted(() => new Map<string, RespSpec>());
 
+vi.mock('node:dns', () => ({
+  lookup: (_hostname: string, options: { all?: boolean }, cb: (...args: unknown[]) => void) => {
+    if (options.all) cb(null, [{ address: '93.184.216.34', family: 4 }]);
+    else cb(null, '93.184.216.34', 4);
+  },
+}));
+
 vi.mock('undici', () => ({
   request: vi.fn(async (url: string) => {
     const r = responses.get(url);
@@ -17,6 +24,7 @@ vi.mock('undici', () => ({
       body: { text: async () => r.body ?? '', dump: async () => {} },
     };
   }),
+  buildConnector: () => () => {},
   Agent: class {
     compose() {
       return this;
@@ -85,6 +93,13 @@ describe('extractReadableHtml', () => {
   test('returns null for a non-http scheme without fetching', async () => {
     expect(await extractReadableHtml('ftp://site.example/file')).toBeNull();
     expect(await extractReadableHtml('not a url')).toBeNull();
+  });
+
+  test('returns null for an internal IP literal without fetching', async () => {
+    const { request } = await import('undici');
+    vi.mocked(request).mockClear();
+    expect(await extractReadableHtml('http://127.0.0.1:18099/page.html')).toBeNull();
+    expect(request).not.toHaveBeenCalled();
   });
 });
 

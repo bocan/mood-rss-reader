@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { frameBlock } from './embeddable.js';
+import { checkEmbeddable, frameBlock } from './embeddable.js';
 
 const APP = 'https://reader.example.com';
 const PAGE = 'https://status.example.org/incidents/1';
@@ -71,6 +71,15 @@ describe('Content-Security-Policy frame-ancestors', () => {
       block({ 'content-security-policy': ['frame-ancestors *', "frame-ancestors 'none'"] }),
     ).toBe('frame-ancestors');
     expect(block(csp("frame-ancestors *, frame-ancestors 'self'"))).toBe('frame-ancestors');
+  });
+});
+
+describe('checkEmbeddable', () => {
+  test('treats an internal IP literal as unknown without fetching it', async () => {
+    await expect(checkEmbeddable('http://127.0.0.1:18099/page.html', APP)).resolves.toEqual({
+      embeddable: true,
+      reason: null,
+    });
   });
 });
 

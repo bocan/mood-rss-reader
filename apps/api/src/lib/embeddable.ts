@@ -1,13 +1,12 @@
 import type { IncomingHttpHeaders } from 'node:http';
 import type { ArticleEmbeddable } from '@rss/shared';
-import { request } from 'undici';
-import { dispatcher } from './http-dispatcher.js';
+import { publicRequest } from './http-dispatcher.js';
 import { BROWSER_LIKE_USER_AGENT } from './user-agent.js';
 
 const TIMEOUT_MS = 10_000;
 
 // Article URLs often redirect; the headers that count are the last page's.
-// The shared dispatcher follows the redirects.
+// The shared guarded dispatcher follows the redirects.
 
 type FrameBlock = NonNullable<ArticleEmbeddable['reason']>;
 
@@ -92,9 +91,8 @@ export async function checkEmbeddable(url: string, appOrigin: string): Promise<A
 
   try {
     // GET, not HEAD: some sites answer HEAD with other headers, or refuse it.
-    const res = await request(url, {
+    const res = await publicRequest(url, {
       method: 'GET',
-      dispatcher,
       headersTimeout: TIMEOUT_MS,
       bodyTimeout: TIMEOUT_MS,
       headers: { 'user-agent': BROWSER_LIKE_USER_AGENT, accept: 'text/html,application/xhtml+xml' },

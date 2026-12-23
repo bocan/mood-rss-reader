@@ -8,6 +8,13 @@ interface RespSpec {
 }
 const responses = vi.hoisted(() => new Map<string, RespSpec>());
 
+vi.mock('node:dns', () => ({
+  lookup: (_hostname: string, options: { all?: boolean }, cb: (...args: unknown[]) => void) => {
+    if (options.all) cb(null, [{ address: '93.184.216.34', family: 4 }]);
+    else cb(null, '93.184.216.34', 4);
+  },
+}));
+
 vi.mock('undici', () => ({
   request: vi.fn(async (url: string) => {
     const r = responses.get(url);
@@ -19,6 +26,7 @@ vi.mock('undici', () => ({
     };
   }),
   // Stubs so the module-level composed dispatcher constructs without a network.
+  buildConnector: () => () => {},
   Agent: class {
     compose() {
       return this;
@@ -109,6 +117,12 @@ describe('discoverFeedCandidates', () => {
   test('returns empty for an unreachable host (no throw)', async () => {
     const out = await discoverFeedCandidates('https://down.example/');
     expect(out).toEqual([]);
+  });
+
+  test('returns empty for an internal IP literal without fetching', async () => {
+    vi.mocked(request).mockClear();
+    expect(await discoverFeedCandidates('http://127.0.0.1:18099/')).toEqual([]);
+    expect(request).not.toHaveBeenCalled();
   });
 });
 

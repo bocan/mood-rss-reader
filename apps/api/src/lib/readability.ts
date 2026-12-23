@@ -1,7 +1,6 @@
 import { Readability } from '@mozilla/readability';
 import { parseHTML } from 'linkedom';
-import { request } from 'undici';
-import { dispatcher } from './http-dispatcher.js';
+import { publicRequest } from './http-dispatcher.js';
 import { sanitizeArticleHtml } from './sanitize.js';
 import { BROWSER_LIKE_USER_AGENT } from './user-agent.js';
 
@@ -46,8 +45,8 @@ export function stripSeparatorNodes(html: string): string {
  * extraction). Never throws for expected failures.
  */
 export async function extractReadableHtml(url: string): Promise<string | null> {
-  // SSRF scheme guard: only ever fetch http(s). (Blocking private/loopback
-  // ranges is a documented follow-up in the spec.)
+  // SSRF guard: only ever fetch http(s), and publicRequest validates the
+  // target and every redirect hop against internal address ranges.
   let parsed: URL;
   try {
     parsed = new URL(url);
@@ -57,9 +56,8 @@ export async function extractReadableHtml(url: string): Promise<string | null> {
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
 
   try {
-    const res = await request(url, {
+    const res = await publicRequest(url, {
       method: 'GET',
-      dispatcher,
       headersTimeout: FETCH_TIMEOUT_MS,
       bodyTimeout: FETCH_TIMEOUT_MS,
       // The browser-like form: some publishers block a bare or library UA.

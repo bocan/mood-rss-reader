@@ -1,11 +1,10 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { XMLParser } from 'fast-xml-parser';
-import { request } from 'undici';
 import { db } from '../db/index.js';
 import { feeds } from '../db/schema.js';
 import { env } from '../env.js';
-import { dispatcher } from './http-dispatcher.js';
+import { publicRequest } from './http-dispatcher.js';
 import { USER_AGENT } from './user-agent.js';
 
 /**
@@ -147,9 +146,8 @@ export function callbackUrl(token: string): string | null {
 }
 
 async function postToHub(hubUrl: string, form: Record<string, string>): Promise<number> {
-  const res = await request(hubUrl, {
+  const res = await publicRequest(hubUrl, {
     method: 'POST',
-    dispatcher,
     headersTimeout: 15_000,
     bodyTimeout: 15_000,
     headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': USER_AGENT },

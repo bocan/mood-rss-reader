@@ -1,17 +1,35 @@
 import { createServer, type Server } from 'node:http';
 import net, { type AddressInfo } from 'node:net';
-import { request } from 'undici';
+import { Agent, interceptors, request } from 'undici';
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
-import { AGENT_OPTIONS, CONNECT_ATTEMPT_TIMEOUT_MS, dispatcher } from './http-dispatcher.js';
+import {
+  AGENT_OPTIONS,
+  CONNECT_ATTEMPT_TIMEOUT_MS,
+  createGuardedConnector,
+  dispatcher,
+  publicRequest,
+} from './http-dispatcher.js';
+import { SsrfBlockedError } from './public-fetch.js';
 
-// A local server: /old redirects to /new, every other path answers 'ok <path>'.
+// A local server: /old redirects to /new, /to-private redirects to another
+// loopback literal, and /new answers with a fixed body.
 let server: Server;
 let origin: string;
+let hits = 0;
 
 beforeAll(async () => {
   server = createServer((req, res) => {
+    hits++;
     if (req.url === '/old') {
       res.writeHead(301, { location: '/new' }).end();
+      return;
+    }
+    if (req.url === '/to-private') {
+      res
+        .writeHead(301, {
+          location: `http://127.0.0.2:${(server.address() as AddressInfo).port}/new`,
+        })
+        .end();
       return;
     }
     if (req.url !== '/new') {
@@ -47,24 +65,68 @@ describe('connect attempt timeout', () => {
 
   test('undici passes the options to the socket connect', async () => {
     const connect = vi.spyOn(net, 'connect');
-    // This is the file's first request, so the pool has no socket to reuse and
-    // undici must connect. reset closes the socket afterwards.
-    const res = await request(`${origin}/spy`, { dispatcher, reset: true });
-    await res.body.text();
-
-    expect(connect).toHaveBeenCalledWith(
-      expect.objectContaining({
-        autoSelectFamily: true,
-        autoSelectFamilyAttemptTimeout: CONNECT_ATTEMPT_TIMEOUT_MS,
-      }),
+    // Allow only this loopback address so the local check can connect while
+    // still using the production guarded connector and its options.
+    const probe = new Agent({ connect: createGuardedConnector((a) => a === '127.0.0.1') }).compose(
+      interceptors.redirect({ maxRedirections: 5 }),
     );
+    try {
+      const res = await request(`${origin}/new`, { dispatcher: probe, reset: true });
+      await res.body.text();
+
+      expect(connect).toHaveBeenCalledWith(
+        expect.objectContaining({
+          autoSelectFamily: true,
+          autoSelectFamilyAttemptTimeout: CONNECT_ATTEMPT_TIMEOUT_MS,
+        }),
+      );
+    } finally {
+      await probe.close();
+    }
   });
 });
 
 describe('redirects', () => {
-  test('follows a redirect to the final page', async () => {
-    const res = await request(`${origin}/old`, { dispatcher });
-    expect(res.statusCode).toBe(200);
-    expect(await res.body.text()).toBe('ok /new');
+  test('follows a redirect to the final page when the connector allows the host', async () => {
+    const probe = new Agent({ connect: createGuardedConnector((a) => a === '127.0.0.1') }).compose(
+      interceptors.redirect({ maxRedirections: 5 }),
+    );
+    try {
+      const res = await request(`${origin}/old`, { dispatcher: probe });
+      expect(res.statusCode).toBe(200);
+      expect(await res.body.text()).toBe('ok /new');
+    } finally {
+      await probe.close();
+    }
+  });
+
+  test('blocks a redirect hop to a private IP literal', async () => {
+    const connector = createGuardedConnector((address) => address === '127.0.0.1');
+    const probe = new Agent({ connect: connector }).compose(
+      interceptors.redirect({ maxRedirections: 5 }),
+    );
+    try {
+      await expect(request(`${origin}/to-private`, { dispatcher: probe })).rejects.toThrow(
+        SsrfBlockedError,
+      );
+    } finally {
+      await probe.close();
+    }
+  });
+});
+
+describe('SSRF guard', () => {
+  test('the shared dispatcher rejects a loopback literal before connecting', async () => {
+    const connect = vi.spyOn(net, 'connect');
+    await expect(request(`${origin}/new`, { dispatcher, reset: true })).rejects.toThrow(
+      SsrfBlockedError,
+    );
+    expect(connect).not.toHaveBeenCalled();
+  });
+
+  test('publicRequest rejects a private URL before touching the server', async () => {
+    const before = hits;
+    await expect(publicRequest(`${origin}/new`)).rejects.toThrow(SsrfBlockedError);
+    expect(hits).toBe(before);
   });
 });

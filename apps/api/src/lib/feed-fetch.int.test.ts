@@ -3,6 +3,13 @@ import { beforeEach, expect, test, vi } from 'vitest';
 
 // Keep fetches off the network: each test sets the status the feed URL returns.
 const responses = vi.hoisted(() => new Map<string, { statusCode: number; body?: string }>());
+vi.mock('node:dns', () => ({
+  lookup: (_hostname: string, options: { all?: boolean }, cb: (...args: unknown[]) => void) => {
+    if (options.all) cb(null, [{ address: '93.184.216.34', family: 4 }]);
+    else cb(null, '93.184.216.34', 4);
+  },
+}));
+
 vi.mock('undici', () => ({
   request: vi.fn(async (url: string) => {
     const r = responses.get(url);
@@ -10,6 +17,7 @@ vi.mock('undici', () => ({
     return { statusCode: r.statusCode, headers: {}, body: { text: async () => r.body ?? '' } };
   }),
   // Stubs so the module-level composed dispatcher constructs without a network.
+  buildConnector: () => () => {},
   Agent: class {
     compose() {
       return this;
