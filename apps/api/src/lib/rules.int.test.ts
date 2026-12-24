@@ -206,6 +206,34 @@ test('rules act on NEW articles only: a stored row whose gap is filled is not ne
   expect(filled!.contentHtml).toBe('<p>Body</p>');
 });
 
+test('a failed batch stores nothing, so the next poll still applies the rules', async () => {
+  const feed = await seedFeed();
+  const user = await seedUser();
+  await seedSubscription(user.id, feed.id);
+  await addRule({
+    userId: user.id,
+    feedId: null,
+    field: 'title',
+    phrase: 'sponsored',
+    action: 'markRead',
+  });
+  // The first item is in the first batch, the last one in the second.
+  const rows = Array.from({ length: 150 }, (_, i) => ({
+    feedId: feed.id,
+    guid: `g${i}`,
+    title: i === 0 ? 'Sponsored post' : `Post ${i}`,
+  }));
+  // Postgres text cannot hold a NUL character, so the second insert fails.
+  const broken = rows.map((r, i) => (i === 149 ? { ...r, title: 'bad\u0000title' } : r));
+
+  await expect(storeNewArticles(feed.id, broken)).rejects.toThrow(/insert into "articles"/);
+  expect(await db.select().from(articles).where(eq(articles.feedId, feed.id))).toHaveLength(0);
+
+  await storeNewArticles(feed.id, rows);
+  expect(await db.select().from(articles).where(eq(articles.feedId, feed.id))).toHaveLength(150);
+  expect(await stateOf(user.id, 'g0')).toEqual({ read: true, starred: false });
+});
+
 // --- Run on existing articles --------------------------------------------
 
 test('apply matches existing articles, counts them, and is idempotent', async () => {

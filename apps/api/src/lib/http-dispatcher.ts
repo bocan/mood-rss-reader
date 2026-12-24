@@ -61,8 +61,14 @@ export interface PublicFetchRequestOptions {
 }
 
 export interface PublicFetchTextOptions extends PublicFetchRequestOptions {
-  /** Maximum response body bytes to buffer before rejecting the fetch. */
+  /** Maximum response body bytes to buffer. */
   maxBytes: number;
+  /**
+   * What to do with a body over maxBytes. 'reject' (the default) fails the
+   * fetch. 'truncate' keeps the first maxBytes and stops reading, for callers
+   * that need only the start of a page (an icon link in its head).
+   */
+  overflow?: 'reject' | 'truncate';
 }
 
 export interface PublicFetchResponse {
@@ -186,7 +192,8 @@ export async function publicFetchHeaders(
 /**
  * Fetch a URL and read its body as UTF-8 text with a byte cap and a total
  * wall-clock deadline. The body is streamed and the read stops at the first
- * chunk that would exceed maxBytes. No compression is requested, so the raw
+ * chunk that would exceed maxBytes; `overflow` decides if that fails the fetch
+ * or returns the part read so far. No compression is requested, so the raw
  * byte count is also the decoded byte count.
  */
 export async function publicFetchText(
@@ -203,8 +210,9 @@ export async function publicFetchText(
       signal,
     });
 
+    const truncate = opts.overflow === 'truncate';
     const declared = Number(firstHeader(res.headers['content-length']));
-    if (Number.isFinite(declared) && declared > opts.maxBytes) {
+    if (!truncate && Number.isFinite(declared) && declared > opts.maxBytes) {
       res.body.destroy();
       throw new ResponseTooLargeError(opts.maxBytes);
     }
@@ -215,8 +223,12 @@ export async function publicFetchText(
       for await (const chunk of res.body) {
         const buf =
           typeof chunk === 'string' ? Buffer.from(chunk) : Buffer.from(chunk as Uint8Array);
+        if (total + buf.length > opts.maxBytes) {
+          if (!truncate) throw new ResponseTooLargeError(opts.maxBytes);
+          chunks.push(buf.subarray(0, opts.maxBytes - total));
+          break; // leaving the loop destroys the stream
+        }
         total += buf.length;
-        if (total > opts.maxBytes) throw new ResponseTooLargeError(opts.maxBytes);
         chunks.push(buf);
       }
     } catch (err) {

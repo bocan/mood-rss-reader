@@ -2,7 +2,9 @@ import { eq } from 'drizzle-orm';
 import { beforeEach, expect, test, vi } from 'vitest';
 
 // Keep fetches off the network: each test sets the status the feed URL returns.
-const responses = vi.hoisted(() => new Map<string, { statusCode: number; body?: string }>());
+const responses = vi.hoisted(
+  () => new Map<string, { statusCode: number; headers?: Record<string, string>; body?: string }>(),
+);
 vi.mock('node:dns', () => ({
   lookup: (_hostname: string, options: { all?: boolean }, cb: (...args: unknown[]) => void) => {
     if (options.all) cb(null, [{ address: '93.184.216.34', family: 4 }]);
@@ -16,7 +18,7 @@ vi.mock('undici', () => ({
     if (!r) throw new Error('getaddrinfo EAI_AGAIN example');
     return {
       statusCode: r.statusCode,
-      headers: {},
+      headers: r.headers ?? {},
       body: {
         async *[Symbol.asyncIterator]() {
           yield Buffer.from(r.body ?? '', 'utf8');
@@ -247,6 +249,48 @@ test('caps stored items per poll and inserts them in batches', async () => {
     .from(articles)
     .where(eq(articles.feedId, feed.id));
   expect(rows).toHaveLength(FEED_FETCH_LIMITS.items);
+});
+
+test('finds the icon of a homepage that is over the size limit', async () => {
+  const feed = await seedFeed();
+  responses.set(feed.feedUrl, {
+    statusCode: 200,
+    body:
+      '<?xml version="1.0"?><rss version="2.0"><channel><title>Big home</title>' +
+      '<link>https://site.example/</link></channel></rss>',
+  });
+  responses.set('https://site.example/', {
+    statusCode: 200,
+    body:
+      '<html><head><link rel="icon" href="/real-icon.png"></head><body>' +
+      'x'.repeat(FEED_FETCH_LIMITS.faviconHtmlBytes),
+  });
+
+  await fetchAndStoreFeed(feed);
+
+  expect((await reload(feed.id)).faviconUrl).toBe('https://site.example/real-icon.png');
+});
+
+test('does not save the ETag when the articles could not be stored', async () => {
+  const feed = await seedFeed();
+  responses.set(feed.feedUrl, {
+    statusCode: 200,
+    headers: { etag: '"v1"' },
+    body:
+      '<?xml version="1.0"?><rss version="2.0"><channel><title>T</title>' +
+      '<link>https://site.example</link><item><title>One</title><guid>g1</guid></item></channel></rss>',
+  });
+  const failure = vi.spyOn(db, 'transaction').mockRejectedValueOnce(new Error('database gone'));
+
+  await fetchAndStoreFeed(feed);
+  failure.mockRestore();
+  const failed = await reload(feed.id);
+  expect(failed.lastError).toBe('database gone');
+  expect(failed.etag).toBeNull(); // so the next poll asks for the full feed
+
+  await fetchAndStoreFeed(failed);
+  expect((await reload(feed.id)).etag).toBe('"v1"');
+  expect(await db.select().from(articles).where(eq(articles.feedId, feed.id))).toHaveLength(1);
 });
 
 test('drops unsafe feed metadata and article URLs from a fetched feed', async () => {

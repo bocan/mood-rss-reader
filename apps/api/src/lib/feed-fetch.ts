@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { IncomingHttpHeaders } from 'node:http';
 import { transientRetryDelaySec, type FeedCandidate } from '@rss/shared';
 import { and, eq, inArray, or, sql } from 'drizzle-orm';
@@ -5,6 +6,7 @@ import { parse } from 'node-html-parser';
 import Parser from 'rss-parser';
 import { db } from '../db/index.js';
 import { articles, feeds } from '../db/schema.js';
+import { env } from '../env.js';
 import { errorMessage } from './error-message.js';
 import { publicFetchText } from './http-dispatcher.js';
 import {
@@ -15,7 +17,7 @@ import {
   sanitizeArticleHtml,
 } from './sanitize.js';
 import { findRenamedEntries } from './renamed-entries.js';
-import { applyFilterRules } from './rules.js';
+import { applyFilterRules, type RuleArticle } from './rules.js';
 import { toSafeHttpUrl } from './safe-url.js';
 import { USER_AGENT } from './user-agent.js';
 import { discoverWebSubLinks, unsubscribeFromHub } from './websub.js';
@@ -30,14 +32,20 @@ type ParsedFeed = Awaited<ReturnType<typeof parser.parseString>>;
 // Bounds for untrusted fetches and stored feed data. These keep one hostile
 // feed from holding memory, a worker slot, or a large database write.
 export const FEED_FETCH_LIMITS = {
-  feedBytes: 5 * 1024 * 1024,
-  discoveryBytes: 2 * 1024 * 1024,
+  // Discovery uses this limit too: a pasted URL can be the feed itself, so a
+  // feed that can be polled can also be added.
+  feedBytes: env.MAX_FEED_BYTES,
+  // The part of a homepage searched for feed links, which are in its head.
+  discoveryHtmlChars: 2 * 1024 * 1024,
   faviconHtmlBytes: 512 * 1024,
   items: 1000,
   titleChars: 1024,
   authorChars: 512,
-  guidChars: 2048,
+  // Bytes, not characters: the guid is in a unique index, and Postgres rejects
+  // index entries over about 2700 bytes.
+  guidBytes: 2048,
   urlChars: 4096,
+  // The card excerpt. A summary that is the whole article gets contentTextChars.
   summaryChars: 4096,
   contentTextChars: 64 * 1024,
   contentHtmlChars: 512 * 1024,
@@ -94,13 +102,14 @@ function firstHeader(value: string | string[] | undefined): string | undefined {
 interface HttpGetOptions {
   headers?: Record<string, string>;
   maxBytes: number;
+  overflow?: 'reject' | 'truncate';
   deadlineMs: number;
   headersTimeoutMs: number;
   bodyTimeoutMs: number;
 }
 
 const DISCOVERY_FETCH = {
-  maxBytes: FEED_FETCH_LIMITS.discoveryBytes,
+  maxBytes: FEED_FETCH_LIMITS.feedBytes,
   deadlineMs: DISCOVERY_DEADLINE_MS,
   headersTimeoutMs: DISCOVERY_HEADERS_TIMEOUT_MS,
   bodyTimeoutMs: DISCOVERY_BODY_TIMEOUT_MS,
@@ -121,6 +130,7 @@ async function httpGet(
     bodyTimeout: opts.bodyTimeoutMs,
     deadlineMs: opts.deadlineMs,
     maxBytes: opts.maxBytes,
+    overflow: opts.overflow,
   });
   return {
     statusCode: res.statusCode,
@@ -320,15 +330,32 @@ function capUrl(value: string | null): string | null {
   return value && value.length <= FEED_FETCH_LIMITS.urlChars ? value : null;
 }
 
+/**
+ * The article key for an entry id. A very long id becomes a hash of all of it:
+ * a cut id would give two entries that differ only near the end the same key.
+ */
+function guidKey(id: string | null): string | null {
+  if (!id || Buffer.byteLength(id) <= FEED_FETCH_LIMITS.guidBytes) return id;
+  return `sha256:${createHash('sha256').update(id).digest('hex')}`;
+}
+
+/**
+ * At most `limit` items, in feed order. A longer feed keeps its newest items,
+ * so one that lists the oldest first still gets its new posts. Items with no
+ * date count as the oldest; with no dates at all, the first ones are kept.
+ */
+function newestItems(items: ParsedFeed['items'], limit: number): ParsedFeed['items'] {
+  if (items.length <= limit) return items;
+  const time = (item: ParsedFeed['items'][number]) => Date.parse(item.isoDate ?? '') || 0;
+  const keep = new Set([...items].sort((a, b) => time(b) - time(a)).slice(0, limit));
+  return items.filter((item) => keep.has(item));
+}
+
 export function feedArticleRows(feedId: string, parsed: ParsedFeed): NewArticleInsert[] {
   const feedSiteUrl = capUrl(toSafeHttpUrl(parsed.link));
-  return parsed.items
-    .slice(0, FEED_FETCH_LIMITS.items)
+  return newestItems(parsed.items, FEED_FETCH_LIMITS.items)
     .map((item): NewArticleInsert | null => {
-      const guid = capText(
-        asId(item.guid) ?? asId(item.link) ?? asId(item.id),
-        FEED_FETCH_LIMITS.guidChars,
-      );
+      const guid = guidKey(asId(item.guid) ?? asId(item.link) ?? asId(item.id));
       if (!guid) return null;
       const rawContent = item['content:encoded'] ?? item.content ?? null;
       const raw = typeof rawContent === 'string' ? rawContent : asText(rawContent);
@@ -338,29 +365,31 @@ export function feedArticleRows(feedId: string, parsed: ParsedFeed): NewArticleI
       // With no body, an HTML summary is the body (#47): some Atom feeds (e.g.
       // simonwillison.net) send the whole post in <summary type="html">.
       const bodyHtml = raw || (rawSummary && looksLikeHtml(rawSummary) ? rawSummary : null);
-      const cappedBodyHtml = capText(bodyHtml, FEED_FETCH_LIMITS.contentHtmlChars);
+      // Sanitize first, then cap. The sanitizer drops inline data: images, so a
+      // cap on the raw body could cut inside one and lose all the text after it.
+      // The feed size limit bounds the input.
       const cleanHtml = capText(
-        cappedBodyHtml ? sanitizeArticleHtml(cappedBodyHtml, baseUrl) : null,
+        bodyHtml ? sanitizeArticleHtml(bodyHtml, baseUrl) : null,
         FEED_FETCH_LIMITS.contentHtmlChars,
       );
       // Search text: prefer the body, fall back to the summary so summary-only
       // feeds stay searchable (SPEC-006). searchVector regenerates on write.
       // contentSnippet is already plain text; an Atom summary may be HTML
-      // (type="html"), so strip it to text before it reaches a card.
-      const summarySource = capText(rawSummary, FEED_FETCH_LIMITS.summaryChars);
+      // (type="html"), so strip it to text before it reaches a card, and cap the
+      // text, not the markup. With no body, the reading pane shows the summary
+      // as the article, so it gets the larger limit.
+      const fullSummary =
+        asText(item.contentSnippet) ?? (rawSummary ? htmlToText(rawSummary) || null : null);
       const summaryText = capText(
-        asText(item.contentSnippet) ?? (summarySource ? htmlToText(summarySource) || null : null),
-        FEED_FETCH_LIMITS.summaryChars,
+        fullSummary,
+        cleanHtml ? FEED_FETCH_LIMITS.summaryChars : FEED_FETCH_LIMITS.contentTextChars,
       );
       const contentText = capText(
         cleanHtml ? extractText(cleanHtml) : summaryText ? extractText(summaryText) : null,
         FEED_FETCH_LIMITS.contentTextChars,
       );
       const enclosure = extractEnclosure(item as Record<string, unknown>, baseUrl);
-      const rawSummaryHtml = capText(
-        typeof item.summary === 'string' ? item.summary : null,
-        FEED_FETCH_LIMITS.contentHtmlChars,
-      );
+      const rawSummaryHtml = typeof item.summary === 'string' ? item.summary : null;
       return {
         feedId,
         guid,
@@ -509,7 +538,7 @@ export async function discoverFeedCandidates(url: string): Promise<FeedCandidate
   if (isFeedContentType) return [{ feedUrl: url, title: null }];
 
   // HTML page: collect <link rel="alternate" type="feed-ish">.
-  const root = parse(res.body);
+  const root = parse(res.body.slice(0, FEED_FETCH_LIMITS.discoveryHtmlChars));
   const candidates: FeedCandidate[] = [];
   for (const link of root.querySelectorAll('link')) {
     const rel = (link.getAttribute('rel') ?? '').toLowerCase().split(/\s+/);
@@ -565,49 +594,49 @@ export async function discoverFeedCandidates(url: string): Promise<FeedCandidate
  * later fetch (an enclosure or a body) while the item is still in the feed.
  * The setWhere keeps this a no-op write on every ordinary poll. New articles
  * then go through each subscriber's filter rules (SPEC-025).
+ *
+ * All batches are one transaction. The rules see an article only in the call
+ * that inserts it, so a batch that stayed after a later one failed would never
+ * get its rules. A failure now stores nothing, and the next poll tries again.
  */
 export async function storeNewArticles(feedId: string, rows: NewArticleInsert[]): Promise<void> {
   if (rows.length === 0) return;
   await adoptRenamedEntries(feedId, rows);
-  const written: {
-    id: string;
-    title: string | null;
-    author: string | null;
-    contentText: string | null;
-    summary: string | null;
-    inserted: boolean;
-  }[] = [];
-  for (let offset = 0; offset < rows.length; offset += ARTICLE_INSERT_BATCH_SIZE) {
-    const batch = rows.slice(offset, offset + ARTICLE_INSERT_BATCH_SIZE);
-    const insertedRows = await db
-      .insert(articles)
-      .values(batch)
-      .onConflictDoUpdate({
-        target: [articles.feedId, articles.guid],
-        // A stored article never changes, except to fill a gap from a later
-        // fetch: an enclosure, or a body (#47: rows stored before HTML summaries
-        // became the body, which is still in the feed). Each field keeps its
-        // stored value when it has one.
-        set: {
-          enclosureUrl: sql`coalesce(${articles.enclosureUrl}, excluded.enclosure_url)`,
-          enclosureType: sql`case when ${articles.enclosureUrl} is null then excluded.enclosure_type else ${articles.enclosureType} end`,
-          contentHtml: sql`coalesce(${articles.contentHtml}, excluded.content_html)`,
-        },
-        setWhere: sql`(${articles.enclosureUrl} is null and excluded.enclosure_url is not null)
-          or (${articles.contentHtml} is null and excluded.content_html is not null)`,
-      })
-      .returning({
-        id: articles.id,
-        title: articles.title,
-        author: articles.author,
-        contentText: articles.contentText,
-        summary: articles.summary,
-        // Postgres sets xmax only on a row the upsert UPDATED (a gap filled
-        // above), so xmax = 0 means this call inserted it.
-        inserted: sql<boolean>`(xmax = 0)`,
-      });
-    written.push(...insertedRows);
-  }
+  const written = await db.transaction(async (tx) => {
+    const stored: (RuleArticle & { inserted: boolean })[] = [];
+    for (let offset = 0; offset < rows.length; offset += ARTICLE_INSERT_BATCH_SIZE) {
+      const batch = rows.slice(offset, offset + ARTICLE_INSERT_BATCH_SIZE);
+      const batchRows = await tx
+        .insert(articles)
+        .values(batch)
+        .onConflictDoUpdate({
+          target: [articles.feedId, articles.guid],
+          // A stored article never changes, except to fill a gap from a later
+          // fetch: an enclosure, or a body (#47: rows stored before HTML summaries
+          // became the body, which is still in the feed). Each field keeps its
+          // stored value when it has one.
+          set: {
+            enclosureUrl: sql`coalesce(${articles.enclosureUrl}, excluded.enclosure_url)`,
+            enclosureType: sql`case when ${articles.enclosureUrl} is null then excluded.enclosure_type else ${articles.enclosureType} end`,
+            contentHtml: sql`coalesce(${articles.contentHtml}, excluded.content_html)`,
+          },
+          setWhere: sql`(${articles.enclosureUrl} is null and excluded.enclosure_url is not null)
+            or (${articles.contentHtml} is null and excluded.content_html is not null)`,
+        })
+        .returning({
+          id: articles.id,
+          title: articles.title,
+          author: articles.author,
+          contentText: articles.contentText,
+          summary: articles.summary,
+          // Postgres sets xmax only on a row the upsert UPDATED (a gap filled
+          // above), so xmax = 0 means this call inserted it.
+          inserted: sql<boolean>`(xmax = 0)`,
+        });
+      stored.push(...batchRows);
+    }
+    return stored;
+  });
   // Filter rules (SPEC-025) act on new articles only. Polling and WebSub
   // pushes both come through here, so both get them.
   await applyFilterRules(
@@ -704,6 +733,9 @@ export async function fetchAndStoreFeed(feed: FeedRow): Promise<void> {
         html = (
           await httpGet(siteUrl, {
             maxBytes: FEED_FETCH_LIMITS.faviconHtmlBytes,
+            // The icon links are in the head, so the start of a large page is
+            // enough. A wrong guess here is stored and never looked up again.
+            overflow: 'truncate',
             deadlineMs: FAVICON_DEADLINE_MS,
             headersTimeoutMs: FAVICON_HEADERS_TIMEOUT_MS,
             bodyTimeoutMs: FAVICON_BODY_TIMEOUT_MS,
@@ -730,6 +762,10 @@ export async function fetchAndStoreFeed(feed: FeedRow): Promise<void> {
       websubChanges.websubLeaseExpiresAt = null;
     }
 
+    // Before the row update: that saves the ETag, and after it an unchanged feed
+    // answers 304, so articles that failed to store would not be tried again.
+    await storeNewArticles(feed.id, feedArticleRows(feed.id, parsed));
+
     await db
       .update(feeds)
       .set({
@@ -751,8 +787,6 @@ export async function fetchAndStoreFeed(feed: FeedRow): Promise<void> {
         ...websubChanges,
       })
       .where(eq(feeds.id, feed.id));
-
-    await storeNewArticles(feed.id, feedArticleRows(feed.id, parsed));
   } catch (err) {
     const message = errorMessage(err);
     // A short network problem gets an early retry (#29), so a feed that failed

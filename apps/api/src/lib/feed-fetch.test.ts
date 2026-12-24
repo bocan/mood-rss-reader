@@ -135,10 +135,20 @@ describe('discoverFeedCandidates', () => {
 
   test('rejects an oversized homepage body without probing fallbacks', async () => {
     const url = 'https://huge.example/';
-    responses.set(url, html('x'.repeat(FEED_FETCH_LIMITS.discoveryBytes + 1)));
+    responses.set(url, html('x'.repeat(FEED_FETCH_LIMITS.feedBytes + 1)));
     vi.mocked(request).mockClear();
     expect(await discoverFeedCandidates(url)).toEqual([]);
     expect(vi.mocked(request)).toHaveBeenCalledTimes(1);
+  });
+
+  test('accepts a large feed that polling would accept', async () => {
+    const url = 'https://podcast.example/feed.xml';
+    const padding = `<!--${'x'.repeat(6 * 1024 * 1024)}-->`;
+    responses.set(url, {
+      headers: { 'content-type': 'application/rss+xml' },
+      body: RSS('Big podcast').replace('<item>', `${padding}<item>`),
+    });
+    expect(await discoverFeedCandidates(url)).toEqual([{ feedUrl: url, title: 'Big podcast' }]);
   });
 });
 
@@ -504,6 +514,62 @@ describe('feedArticleRows limits', () => {
     expect(rows[0]!.summary).toHaveLength(FEED_FETCH_LIMITS.summaryChars);
     expect(rows[0]!.contentHtml!.length).toBeLessThanOrEqual(FEED_FETCH_LIMITS.contentHtmlChars);
     expect(rows[0]!.contentText!.length).toBeLessThanOrEqual(FEED_FETCH_LIMITS.contentTextChars);
+  });
+
+  const rowsOf = (items: object[]) =>
+    feedArticleRows('feed-1', { link: 'https://ex.com', items } as unknown as Parameters<
+      typeof feedArticleRows
+    >[1]);
+
+  test('keeps the newest items of a feed that lists the oldest first', () => {
+    const extra = 25;
+    const start = Date.UTC(2020, 0, 1);
+    const rows = rowsOf(
+      Array.from({ length: FEED_FETCH_LIMITS.items + extra }, (_, i) => ({
+        guid: `g${i}`,
+        isoDate: new Date(start + i * 86_400_000).toISOString(),
+      })),
+    );
+    expect(rows).toHaveLength(FEED_FETCH_LIMITS.items);
+    // The oldest are dropped, and the rest stay in feed order.
+    expect(rows[0]!.guid).toBe(`g${extra}`);
+    expect(rows.at(-1)!.guid).toBe(`g${FEED_FETCH_LIMITS.items + extra - 1}`);
+  });
+
+  test('keeps the first items when none has a date', () => {
+    const rows = rowsOf(
+      Array.from({ length: FEED_FETCH_LIMITS.items + 25 }, (_, i) => ({ guid: `g${i}` })),
+    );
+    expect(rows[0]!.guid).toBe('g0');
+    expect(rows.at(-1)!.guid).toBe(`g${FEED_FETCH_LIMITS.items - 1}`);
+  });
+
+  test('keeps the text after a large inline image', () => {
+    const image = `<img src="data:image/png;base64,${'A'.repeat(FEED_FETCH_LIMITS.contentHtmlChars)}">`;
+    const [row] = rowsOf([{ guid: 'g', content: `<p>Before</p>${image}<p>After the image</p>` }]);
+    expect(row!.contentHtml).toContain('After the image');
+    expect(row!.contentText).toContain('After the image');
+  });
+
+  test('keeps a long plain-text summary when it is the whole article', () => {
+    const summary = `${'word '.repeat(2000)}the end`;
+    expect(summary.length).toBeGreaterThan(FEED_FETCH_LIMITS.summaryChars);
+    const [row] = rowsOf([{ guid: 'g', summary }]);
+    expect(row!.contentHtml ?? null).toBeNull();
+    expect(row!.summary).toMatch(/the end$/);
+    expect(row!.contentText).toMatch(/the end$/);
+  });
+
+  test('gives long ids that differ only at the end different keys', () => {
+    const long = 'x'.repeat(FEED_FETCH_LIMITS.guidBytes);
+    const items = [{ guid: `${long}1` }, { guid: `${long}2` }, { guid: long }];
+    const guids = rowsOf(items).map((r) => r.guid);
+    expect(new Set(guids).size).toBe(3);
+    for (const guid of guids) {
+      expect(Buffer.byteLength(guid)).toBeLessThanOrEqual(FEED_FETCH_LIMITS.guidBytes);
+    }
+    expect(guids[2]).toBe(long); // at the limit: kept as it is
+    expect(rowsOf(items).map((r) => r.guid)).toEqual(guids); // the same on every poll
   });
 });
 

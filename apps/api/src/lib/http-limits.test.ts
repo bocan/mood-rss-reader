@@ -80,6 +80,29 @@ describe('publicFetchText response size cap', () => {
     expect(read).toBe(false);
   });
 
+  test('with overflow truncate, returns the first maxBytes and stops reading', async () => {
+    let yielded = 0;
+    const stream = Readable.from(
+      (async function* () {
+        for (let i = 0; i < 10; i++) {
+          yielded++;
+          yield Buffer.from('abcd');
+        }
+      })(),
+    );
+    handlers.set(URL, async () => ({
+      statusCode: 200,
+      headers: { 'content-length': '40' },
+      body: stream,
+    }));
+
+    await expect(
+      publicFetchText(URL, { deadlineMs: 1000, maxBytes: 10, overflow: 'truncate' }),
+    ).resolves.toMatchObject({ statusCode: 200, body: 'abcdabcdab' });
+    expect(stream.destroyed).toBe(true);
+    expect(yielded).toBeLessThan(10);
+  });
+
   test('returns a body within the limit', async () => {
     handlers.set(URL, async () => ({
       statusCode: 200,
