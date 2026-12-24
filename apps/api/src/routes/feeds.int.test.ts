@@ -9,6 +9,13 @@ interface RespSpec {
 const responses = vi.hoisted(() => new Map<string, RespSpec>());
 const requestMock = vi.hoisted(() => ({ count: 0 }));
 
+vi.mock('node:dns', () => ({
+  lookup: (_hostname: string, options: { all?: boolean }, cb: (...args: unknown[]) => void) => {
+    if (options.all) cb(null, [{ address: '93.184.216.34', family: 4 }]);
+    else cb(null, '93.184.216.34', 4);
+  },
+}));
+
 vi.mock('undici', () => ({
   request: vi.fn(async (url: string) => {
     requestMock.count++;
@@ -20,6 +27,7 @@ vi.mock('undici', () => ({
       body: { text: async () => r.body ?? '', dump: async () => {} },
     };
   }),
+  buildConnector: () => () => {},
   Agent: class {
     compose() {
       return this;

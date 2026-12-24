@@ -6,12 +6,19 @@ import { beforeEach, expect, test, vi } from 'vitest';
 
 // Keep fetches off the network: each test sets the feed XML.
 const responses = vi.hoisted(() => new Map<string, string>());
+vi.mock('node:dns', () => ({
+  lookup: (_hostname: string, options: { all?: boolean }, cb: (...args: unknown[]) => void) => {
+    if (options.all) cb(null, [{ address: '93.184.216.34', family: 4 }]);
+    else cb(null, '93.184.216.34', 4);
+  },
+}));
 vi.mock('undici', () => ({
   request: vi.fn(async (url: string) => {
     const body = responses.get(url);
     if (body === undefined) throw new Error(`no mock for ${url}`);
     return { statusCode: 200, headers: {}, body: { text: async () => body } };
   }),
+  buildConnector: () => () => {},
   Agent: class {
     compose() {
       return this;

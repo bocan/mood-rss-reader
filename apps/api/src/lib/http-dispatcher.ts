@@ -1,4 +1,11 @@
-import { Agent, interceptors } from 'undici';
+import { isIP } from 'node:net';
+import { Agent, buildConnector, interceptors, request } from 'undici';
+import {
+  assertPublicUrl,
+  createGuardedLookup,
+  isPublicAddress,
+  SsrfBlockedError,
+} from './public-fetch.js';
 
 /**
  * How long one connection attempt to one address may take before Node gives
@@ -24,12 +31,55 @@ export const AGENT_OPTIONS = {
   autoSelectFamilyAttemptTimeout: CONNECT_ATTEMPT_TIMEOUT_MS,
 } satisfies Agent.Options;
 
+function stripBrackets(hostname: string): string {
+  return hostname.startsWith('[') && hostname.endsWith(']') ? hostname.slice(1, -1) : hostname;
+}
+
+/**
+ * Connect via the normal undici connector, but first reject any address that
+ * is not public. The check runs for IP literals here (Node skips DNS lookup
+ * for those) and for hostnames in the lookup callback. Every redirect hop
+ * goes through this connector, so it covers redirects and DNS rebinding too.
+ */
+export function createGuardedConnector(
+  allows: (address: string) => boolean = isPublicAddress,
+): ReturnType<typeof buildConnector> {
+  const baseConnect = buildConnector({
+    ...AGENT_OPTIONS,
+    lookup: createGuardedLookup(allows),
+  });
+
+  return (opts, callback) => {
+    const hostname = stripBrackets(opts.hostname);
+    if (isIP(hostname) !== 0 && !allows(hostname)) {
+      callback(new SsrfBlockedError(opts.hostname), null);
+      return;
+    }
+    baseConnect(opts, callback);
+  };
+}
+
+export const guardedConnect = createGuardedConnector();
+
 /**
  * The dispatcher for every outbound fetch: feeds, homepages, articles and
  * WebSub hubs. undici's request() does not follow redirects on its own; the
  * redirect interceptor adds that. Feed, homepage and article URLs often
  * redirect, so following them is required.
  */
-export const dispatcher = new Agent(AGENT_OPTIONS).compose(
+export const dispatcher = new Agent({ connect: guardedConnect }).compose(
   interceptors.redirect({ maxRedirections: 5 }),
 );
+
+/**
+ * The one way outbound client code should fetch a URL. Validates the URL and
+ * uses the guarded dispatcher; do not call undici's request() directly from
+ * fetch paths.
+ */
+export async function publicRequest(
+  url: string,
+  opts: Omit<NonNullable<Parameters<typeof request>[1]>, 'dispatcher'> = {},
+) {
+  await assertPublicUrl(url);
+  return request(url, { ...opts, dispatcher });
+}

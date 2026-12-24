@@ -3,11 +3,10 @@ import { transientRetryDelaySec, type FeedCandidate } from '@rss/shared';
 import { and, eq, inArray, or, sql } from 'drizzle-orm';
 import { parse } from 'node-html-parser';
 import Parser from 'rss-parser';
-import { request } from 'undici';
 import { db } from '../db/index.js';
 import { articles, feeds } from '../db/schema.js';
 import { errorMessage } from './error-message.js';
-import { dispatcher } from './http-dispatcher.js';
+import { publicRequest } from './http-dispatcher.js';
 import {
   extractText,
   htmlToText,
@@ -63,15 +62,15 @@ function firstHeader(value: string | string[] | undefined): string | undefined {
 
 /**
  * Low-level GET used by every fetch below so the user-agent, redirect handling,
- * and body read are consistent. The shared dispatcher follows redirects.
+ * and body read are consistent. The shared guarded dispatcher follows
+ * redirects and blocks internal address ranges.
  */
 async function httpGet(
   url: string,
   extraHeaders: Record<string, string> = {},
 ): Promise<{ statusCode: number; headers: IncomingHttpHeaders; body: string; finalUrl: string }> {
-  const res = await request(url, {
+  const res = await publicRequest(url, {
     headers: { 'user-agent': USER_AGENT, ...extraHeaders },
-    dispatcher,
   });
   return {
     statusCode: res.statusCode,
