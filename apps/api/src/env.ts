@@ -39,6 +39,11 @@ const envSchema = z.object({
     .positive()
     .default(5 * 1024 * 1024),
 
+  // Per-user quotas. Feeds are global and deduplicated, so the feed quota
+  // limits how many new global feed rows one user may create.
+  MAX_FEEDS_PER_USER: z.coerce.number().int().positive().default(1000),
+  MAX_SUBSCRIPTIONS_PER_USER: z.coerce.number().int().positive().default(1000),
+
   // Public base URL of this instance (scheme + host, no trailing slash).
   // Used for absolute links on the public share pages/feeds (SPEC-019).
   // When unset, public routes derive it from the incoming request.

@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, beforeEach, expect, test, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import type * as FeedFetch from '../lib/feed-fetch.js';
 
 // Keep the route off the network: the "fetch that validates the new URL" is a
@@ -14,6 +14,7 @@ vi.mock('../lib/feed-fetch.js', async (importOriginal) => {
 const { buildApp } = await import('../app.js');
 const { db } = await import('../db/index.js');
 const { feeds, subscriptions } = await import('../db/schema.js');
+const { env } = await import('../env.js');
 const { loginAs, resetDb, seedFeed, seedSubscription, seedUser } =
   await import('../../test/helpers.js');
 
@@ -25,10 +26,15 @@ beforeAll(async () => {
 afterAll(async () => {
   await app.close();
 });
+const defaultMaxFeeds = env.MAX_FEEDS_PER_USER;
+
 beforeEach(async () => {
   await resetDb();
   fetchAndStoreFeed.mockReset();
   fetchAndStoreFeed.mockImplementation(async () => {});
+});
+afterEach(() => {
+  env.MAX_FEEDS_PER_USER = defaultMaxFeeds;
 });
 
 const changeUrl = (cookie: string, subId: string, feedUrl: string) =>
@@ -103,6 +109,30 @@ test('POST /feeds/refresh force-fetches all of the caller’s feeds only', async
   expect(fetchAndStoreFeed).toHaveBeenCalledTimes(2);
   const fetched = fetchAndStoreFeed.mock.calls.map((c) => c[0]!.id).sort();
   expect(fetched).toEqual([f1.id, f2.id].sort());
+});
+
+test('blocks creating a new feed over the per-user feed quota', async () => {
+  env.MAX_FEEDS_PER_USER = 2;
+  const user = await seedUser();
+  const oldFeed = await seedFeed({ feedUrl: 'https://old.example/feed.xml' });
+  await seedFeed({ feedUrl: 'https://other.example/feed.xml' });
+  await db
+    .update(feeds)
+    .set({ createdByUserId: user.id })
+    .where(eq(feeds.feedUrl, 'https://old.example/feed.xml'));
+  await db
+    .update(feeds)
+    .set({ createdByUserId: user.id })
+    .where(eq(feeds.feedUrl, 'https://other.example/feed.xml'));
+  const sub = await seedSubscription(user.id, oldFeed.id);
+  const cookie = await loginAs(user);
+
+  const res = await changeUrl(cookie, sub.id, 'https://new.example/feed.xml');
+  expect(res.statusCode).toBe(400);
+  expect(res.json()).toMatchObject({ error: 'too_many_feeds' });
+  expect(fetchAndStoreFeed).not.toHaveBeenCalled();
+  const [row] = await db.select().from(subscriptions).where(eq(subscriptions.id, sub.id));
+  expect(row!.feedId).toBe(oldFeed.id);
 });
 
 test('a no-op change to the same URL returns 200 without fetching', async () => {

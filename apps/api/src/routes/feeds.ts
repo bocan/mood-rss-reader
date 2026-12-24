@@ -12,6 +12,7 @@ import type { FastifyInstance } from 'fastify';
 import { db } from '../db/index.js';
 import { feeds, folders, subscriptions } from '../db/schema.js';
 import { discoverFeedCandidates, fetchAndStoreFeed, normalizeFeedUrl } from '../lib/feed-fetch.js';
+import { feedQuotaError, subscriptionQuotaError } from '../lib/quotas.js';
 import { applyRulesToNewSubscription } from '../lib/rules.js';
 import {
   placeFolder,
@@ -138,6 +139,8 @@ export async function feedRoutes(app: FastifyInstance): Promise<void> {
   app.post('/feeds', auth, async (request, reply) => {
     const input = subscribeSchema.parse(request.body);
     const userId = request.user!.id;
+    const quota = await subscriptionQuotaError(userId);
+    if (quota) return reply.code(400).send(quota);
     // Canonical form so slash/case variants of a known feed match its row.
     const inputUrl = normalizeFeedUrl(input.url);
 
@@ -171,9 +174,11 @@ export async function feedRoutes(app: FastifyInstance): Promise<void> {
       if (existing) {
         feedRow = existing;
       } else {
+        const feedQuota = await feedQuotaError(userId);
+        if (feedQuota) return reply.code(400).send(feedQuota);
         const [inserted] = await db
           .insert(feeds)
-          .values({ feedUrl })
+          .values({ feedUrl, createdByUserId: userId })
           .onConflictDoUpdate({ target: feeds.feedUrl, set: { updatedAt: new Date() } })
           .returning();
         await fetchAndStoreFeed(inserted!);
@@ -299,9 +304,11 @@ export async function feedRoutes(app: FastifyInstance): Promise<void> {
     // Resolve the target feed, creating and validating it when new.
     let [target] = await db.select().from(feeds).where(eq(feeds.feedUrl, feedUrl)).limit(1);
     if (!target) {
+      const feedQuota = await feedQuotaError(userId);
+      if (feedQuota) return reply.code(400).send(feedQuota);
       const [created] = await db
         .insert(feeds)
-        .values({ feedUrl })
+        .values({ feedUrl, createdByUserId: userId })
         .onConflictDoUpdate({ target: feeds.feedUrl, set: { updatedAt: new Date() } })
         .returning();
       await fetchAndStoreFeed(created!);
@@ -377,6 +384,9 @@ export async function feedRoutes(app: FastifyInstance): Promise<void> {
       .where(eq(feeds.id, input.feedId))
       .limit(1);
     if (!feed) return reply.code(404).send(notFound);
+
+    const quota = await subscriptionQuotaError(userId);
+    if (quota) return reply.code(400).send(quota);
 
     let folderId = input.folderId;
     if (folderId) {

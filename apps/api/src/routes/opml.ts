@@ -10,6 +10,12 @@ import { applyRulesToNewSubscription } from '../lib/rules.js';
 import { buildOpml, OpmlParseError, parseOpml, type OpmlOutline } from '../lib/opml.js';
 import { buildUserFeedTree } from '../lib/opml-tree.js';
 import { renormalizeFolderScope, renormalizeSubscriptionScope } from '../lib/ordering.js';
+import {
+  countUserCreatedFeeds,
+  countUserSubscriptions,
+  feedQuotaMessage,
+  subscriptionQuotaMessage,
+} from '../lib/quotas.js';
 
 /** Bounded parallelism so a few hundred feeds do not open hundreds of sockets. */
 const IMPORT_CONCURRENCY = 5;
@@ -138,7 +144,33 @@ export async function opmlRoutes(app: FastifyInstance): Promise<void> {
 
       await walk(tree, null, 0);
 
+      // Reserve quota slots in memory across the concurrent import workers, so
+      // one large OPML cannot overshoot the per-user limits.
+      let subscriptionRemaining = Math.max(
+        0,
+        env.MAX_SUBSCRIPTIONS_PER_USER - (await countUserSubscriptions(userId)),
+      );
+      let feedRemaining = Math.max(
+        0,
+        env.MAX_FEEDS_PER_USER - (await countUserCreatedFeeds(userId)),
+      );
+
       await mapWithLimit(pending, IMPORT_CONCURRENCY, async (item) => {
+        let tookFeedSlot = false;
+        let tookSubscriptionSlot = false;
+        const releaseFeedSlot = () => {
+          if (tookFeedSlot) {
+            feedRemaining++;
+            tookFeedSlot = false;
+          }
+        };
+        const releaseSubscriptionSlot = () => {
+          if (tookSubscriptionSlot) {
+            subscriptionRemaining++;
+            tookSubscriptionSlot = false;
+          }
+        };
+
         try {
           const [existingFeed] = await db
             .select()
@@ -150,12 +182,35 @@ export async function opmlRoutes(app: FastifyInstance): Promise<void> {
           if (existingFeed) {
             feedId = existingFeed.id;
           } else {
+            if (feedRemaining <= 0) {
+              result.failed.push({
+                title: item.title,
+                xmlUrl: item.xmlUrl,
+                reason: feedQuotaMessage(),
+              });
+              return;
+            }
+            if (subscriptionRemaining <= 0) {
+              result.failed.push({
+                title: item.title,
+                xmlUrl: item.xmlUrl,
+                reason: subscriptionQuotaMessage(),
+              });
+              return;
+            }
+            feedRemaining--;
+            subscriptionRemaining--;
+            tookFeedSlot = true;
+            tookSubscriptionSlot = true;
+
             const [inserted] = await db
               .insert(feeds)
-              .values({ feedUrl: item.xmlUrl })
+              .values({ feedUrl: item.xmlUrl, createdByUserId: userId })
               .onConflictDoUpdate({ target: feeds.feedUrl, set: { updatedAt: new Date() } })
               .returning();
             feedId = inserted!.id;
+            // The row exists now; its creation slot is consumed.
+            tookFeedSlot = false;
             // Populate metadata + initial articles. Records fetch errors on the
             // row rather than throwing, matching POST /feeds.
             await fetchAndStoreFeed(inserted!);
@@ -174,12 +229,16 @@ export async function opmlRoutes(app: FastifyInstance): Promise<void> {
                 .from(subscriptions)
                 .where(eq(subscriptions.feedId, feedId))
                 .limit(1);
-              if (others.length === 0) await db.delete(feeds).where(eq(feeds.id, feedId));
+              if (others.length === 0) {
+                await db.delete(feeds).where(eq(feeds.id, feedId));
+                feedRemaining++;
+              }
               result.failed.push({
                 title: item.title,
                 xmlUrl: item.xmlUrl,
                 reason: after.lastError,
               });
+              releaseSubscriptionSlot();
               return;
             }
           }
@@ -191,7 +250,21 @@ export async function opmlRoutes(app: FastifyInstance): Promise<void> {
             .limit(1);
           if (alreadySubscribed) {
             result.skipped++;
+            releaseSubscriptionSlot();
             return;
+          }
+
+          if (!tookSubscriptionSlot) {
+            if (subscriptionRemaining <= 0) {
+              result.failed.push({
+                title: item.title,
+                xmlUrl: item.xmlUrl,
+                reason: subscriptionQuotaMessage(),
+              });
+              return;
+            }
+            subscriptionRemaining--;
+            tookSubscriptionSlot = true;
           }
 
           // An OPML that lists the same feed twice (or an import racing a
@@ -209,11 +282,17 @@ export async function opmlRoutes(app: FastifyInstance): Promise<void> {
             .returning({ id: subscriptions.id });
           if (inserted.length > 0) {
             result.feedsAdded++;
+            tookSubscriptionSlot = false;
             // The feed's articles were stored before this user subscribed,
             // so their filter rules have not seen them yet (SPEC-025).
             await applyRulesToNewSubscription(userId, feedId);
-          } else result.skipped++;
+          } else {
+            result.skipped++;
+            releaseSubscriptionSlot();
+          }
         } catch (err) {
+          releaseSubscriptionSlot();
+          releaseFeedSlot();
           result.failed.push({
             title: item.title,
             xmlUrl: item.xmlUrl,

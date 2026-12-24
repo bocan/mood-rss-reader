@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, beforeEach, expect, test, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 
 import type * as FeedFetch from '../lib/feed-fetch.js';
 
@@ -14,6 +14,7 @@ vi.mock('../lib/feed-fetch.js', async (importOriginal) => {
 const { buildApp } = await import('../app.js');
 const { db } = await import('../db/index.js');
 const { feeds, folders, subscriptions } = await import('../db/schema.js');
+const { env } = await import('../env.js');
 const { loginAs, resetDb, seedFeed, seedFolder, seedSubscription, seedUser } =
   await import('../../test/helpers.js');
 
@@ -26,9 +27,16 @@ beforeAll(async () => {
 afterAll(async () => {
   await app.close();
 });
+const defaultMaxFeeds = env.MAX_FEEDS_PER_USER;
+const defaultMaxSubscriptions = env.MAX_SUBSCRIPTIONS_PER_USER;
+
 beforeEach(async () => {
   await resetDb();
   fetchAndStoreFeed.mockClear();
+});
+afterEach(() => {
+  env.MAX_FEEDS_PER_USER = defaultMaxFeeds;
+  env.MAX_SUBSCRIPTIONS_PER_USER = defaultMaxSubscriptions;
 });
 
 const importOpml = (cookie: string, opml: string) =>
@@ -152,6 +160,51 @@ test('a new feed whose first fetch fails (no throw) is rejected, not imported', 
   ).toHaveLength(0);
   expect(
     await db.select().from(subscriptions).where(eq(subscriptions.userId, user.id)),
+  ).toHaveLength(0);
+});
+
+test('stops new subscriptions at the per-user subscription quota', async () => {
+  env.MAX_SUBSCRIPTIONS_PER_USER = 2;
+  const user = await seedUser();
+  const cookie = await loginAs(user);
+
+  const res = await importOpml(
+    cookie,
+    wrap(
+      '<outline text="One" xmlUrl="https://a.example/1" />' +
+        '<outline text="Two" xmlUrl="https://a.example/2" />' +
+        '<outline text="Three" xmlUrl="https://a.example/3" />' +
+        '<outline text="Four" xmlUrl="https://a.example/4" />',
+    ),
+  );
+  expect(res.statusCode).toBe(200);
+  const body = res.json();
+  expect(body.feedsAdded).toBe(2);
+  expect(body.failed).toHaveLength(2);
+  for (const failed of body.failed) {
+    expect(failed.reason).toContain('You can follow up to 2 feeds');
+  }
+  expect(fetchAndStoreFeed).toHaveBeenCalledTimes(2);
+  const rows = await db.select().from(subscriptions).where(eq(subscriptions.userId, user.id));
+  expect(rows).toHaveLength(2);
+});
+
+test('fails new feeds that exceed the per-user feed quota', async () => {
+  env.MAX_FEEDS_PER_USER = 1;
+  const user = await seedUser();
+  const cookie = await loginAs(user);
+  await seedFeed({ feedUrl: 'https://owned.example/rss', createdByUserId: user.id });
+
+  const res = await importOpml(
+    cookie,
+    wrap('<outline text="New" xmlUrl="https://new.example/rss" />'),
+  );
+  expect(res.statusCode).toBe(200);
+  expect(res.json().feedsAdded).toBe(0);
+  expect(res.json().failed[0].reason).toContain('You can add up to 1 feeds');
+  expect(fetchAndStoreFeed).not.toHaveBeenCalled();
+  expect(
+    await db.select().from(feeds).where(eq(feeds.feedUrl, 'https://new.example/rss')),
   ).toHaveLength(0);
 });
 
