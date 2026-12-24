@@ -11,10 +11,10 @@ import { buildOpml, OpmlParseError, parseOpml, type OpmlOutline } from '../lib/o
 import { buildUserFeedTree } from '../lib/opml-tree.js';
 import { renormalizeFolderScope, renormalizeSubscriptionScope } from '../lib/ordering.js';
 import {
-  countUserCreatedFeeds,
-  countUserSubscriptions,
-  feedQuotaMessage,
-  subscriptionQuotaMessage,
+  dropNewFeedIfUnused,
+  feedQuotaError,
+  subscriptionQuotaError,
+  withUserQuota,
 } from '../lib/quotas.js';
 
 /** Bounded parallelism so a few hundred feeds do not open hundreds of sockets. */
@@ -144,32 +144,10 @@ export async function opmlRoutes(app: FastifyInstance): Promise<void> {
 
       await walk(tree, null, 0);
 
-      // Reserve quota slots in memory across the concurrent import workers, so
-      // one large OPML cannot overshoot the per-user limits.
-      let subscriptionRemaining = Math.max(
-        0,
-        env.MAX_SUBSCRIPTIONS_PER_USER - (await countUserSubscriptions(userId)),
-      );
-      let feedRemaining = Math.max(
-        0,
-        env.MAX_FEEDS_PER_USER - (await countUserCreatedFeeds(userId)),
-      );
-
       await mapWithLimit(pending, IMPORT_CONCURRENCY, async (item) => {
-        let tookFeedSlot = false;
-        let tookSubscriptionSlot = false;
-        const releaseFeedSlot = () => {
-          if (tookFeedSlot) {
-            feedRemaining++;
-            tookFeedSlot = false;
-          }
-        };
-        const releaseSubscriptionSlot = () => {
-          if (tookSubscriptionSlot) {
-            subscriptionRemaining++;
-            tookSubscriptionSlot = false;
-          }
-        };
+        const fail = (reason: string) =>
+          result.failed.push({ title: item.title, xmlUrl: item.xmlUrl, reason });
+        let newFeedId: string | null = null;
 
         try {
           const [existingFeed] = await db
@@ -182,26 +160,13 @@ export async function opmlRoutes(app: FastifyInstance): Promise<void> {
           if (existingFeed) {
             feedId = existingFeed.id;
           } else {
-            if (feedRemaining <= 0) {
-              result.failed.push({
-                title: item.title,
-                xmlUrl: item.xmlUrl,
-                reason: feedQuotaMessage(),
-              });
+            // Refuse early, before a slow fetch. The subscribe below is what
+            // takes a slot, so a dead feed never holds one from a good feed.
+            const quota = (await subscriptionQuotaError(userId)) ?? (await feedQuotaError(userId));
+            if (quota) {
+              fail(quota.message);
               return;
             }
-            if (subscriptionRemaining <= 0) {
-              result.failed.push({
-                title: item.title,
-                xmlUrl: item.xmlUrl,
-                reason: subscriptionQuotaMessage(),
-              });
-              return;
-            }
-            feedRemaining--;
-            subscriptionRemaining--;
-            tookFeedSlot = true;
-            tookSubscriptionSlot = true;
 
             const [inserted] = await db
               .insert(feeds)
@@ -209,8 +174,7 @@ export async function opmlRoutes(app: FastifyInstance): Promise<void> {
               .onConflictDoUpdate({ target: feeds.feedUrl, set: { updatedAt: new Date() } })
               .returning();
             feedId = inserted!.id;
-            // The row exists now; its creation slot is consumed.
-            tookFeedSlot = false;
+            newFeedId = feedId;
             // Populate metadata + initial articles. Records fetch errors on the
             // row rather than throwing, matching POST /feeds.
             await fetchAndStoreFeed(inserted!);
@@ -224,80 +188,37 @@ export async function opmlRoutes(app: FastifyInstance): Promise<void> {
               .where(eq(feeds.id, feedId))
               .limit(1);
             if (after?.lastError) {
-              const others = await db
-                .select({ id: subscriptions.id })
-                .from(subscriptions)
-                .where(eq(subscriptions.feedId, feedId))
-                .limit(1);
-              if (others.length === 0) {
-                await db.delete(feeds).where(eq(feeds.id, feedId));
-                feedRemaining++;
-              }
-              result.failed.push({
-                title: item.title,
-                xmlUrl: item.xmlUrl,
-                reason: after.lastError,
-              });
-              releaseSubscriptionSlot();
+              await dropNewFeedIfUnused(feedId);
+              fail(after.lastError);
               return;
             }
           }
 
-          const [alreadySubscribed] = await db
-            .select({ id: subscriptions.id })
-            .from(subscriptions)
-            .where(and(eq(subscriptions.userId, userId), eq(subscriptions.feedId, feedId)))
-            .limit(1);
-          if (alreadySubscribed) {
-            result.skipped++;
-            releaseSubscriptionSlot();
-            return;
-          }
-
-          if (!tookSubscriptionSlot) {
-            if (subscriptionRemaining <= 0) {
-              result.failed.push({
-                title: item.title,
-                xmlUrl: item.xmlUrl,
-                reason: subscriptionQuotaMessage(),
-              });
-              return;
-            }
-            subscriptionRemaining--;
-            tookSubscriptionSlot = true;
-          }
-
-          // An OPML that lists the same feed twice (or an import racing a
-          // concurrent subscribe) must count as a skip, not surface a
-          // unique-violation error in the failed list.
-          const inserted = await db
-            .insert(subscriptions)
-            .values({
-              userId,
-              feedId,
-              folderId: item.folderId,
-              customTitle: item.title,
-            })
-            .onConflictDoNothing({ target: [subscriptions.userId, subscriptions.feedId] })
-            .returning({ id: subscriptions.id });
+          // Already subscribed (before the import, through an OPML that lists the
+          // feed twice, or in a concurrent subscribe) is a skip, not a failure.
+          const inserted = await withUserQuota(userId, (tx) =>
+            tx
+              .insert(subscriptions)
+              .values({
+                userId,
+                feedId,
+                folderId: item.folderId,
+                customTitle: item.title,
+              })
+              .onConflictDoNothing({ target: [subscriptions.userId, subscriptions.feedId] })
+              .returning({ id: subscriptions.id }),
+          );
           if (inserted.length > 0) {
             result.feedsAdded++;
-            tookSubscriptionSlot = false;
             // The feed's articles were stored before this user subscribed,
             // so their filter rules have not seen them yet (SPEC-025).
             await applyRulesToNewSubscription(userId, feedId);
           } else {
             result.skipped++;
-            releaseSubscriptionSlot();
           }
         } catch (err) {
-          releaseSubscriptionSlot();
-          releaseFeedSlot();
-          result.failed.push({
-            title: item.title,
-            xmlUrl: item.xmlUrl,
-            reason: errorMessage(err),
-          });
+          fail(errorMessage(err));
+          if (newFeedId) await dropNewFeedIfUnused(newFeedId);
         }
       });
 

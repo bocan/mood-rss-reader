@@ -12,7 +12,12 @@ import type { FastifyInstance } from 'fastify';
 import { db } from '../db/index.js';
 import { feeds, folders, subscriptions } from '../db/schema.js';
 import { discoverFeedCandidates, fetchAndStoreFeed, normalizeFeedUrl } from '../lib/feed-fetch.js';
-import { feedQuotaError, subscriptionQuotaError } from '../lib/quotas.js';
+import {
+  dropNewFeedIfUnused,
+  feedQuotaError,
+  subscriptionQuotaError,
+  withUserQuota,
+} from '../lib/quotas.js';
 import { applyRulesToNewSubscription } from '../lib/rules.js';
 import {
   placeFolder,
@@ -146,6 +151,7 @@ export async function feedRoutes(app: FastifyInstance): Promise<void> {
 
     // Fast path: an existing feed for the pasted URL. Skip discovery + fetch.
     let feedRow = (await db.select().from(feeds).where(eq(feeds.feedUrl, inputUrl)).limit(1))[0];
+    let newFeedId: string | null = null;
 
     if (!feedRow) {
       const candidates = await discoverFeedCandidates(inputUrl);
@@ -181,26 +187,37 @@ export async function feedRoutes(app: FastifyInstance): Promise<void> {
           .values({ feedUrl, createdByUserId: userId })
           .onConflictDoUpdate({ target: feeds.feedUrl, set: { updatedAt: new Date() } })
           .returning();
+        newFeedId = inserted!.id;
         await fetchAndStoreFeed(inserted!);
         feedRow = (await db.select().from(feeds).where(eq(feeds.id, inserted!.id)).limit(1))[0]!;
       }
     }
 
-    const [subscription] = await db
-      .insert(subscriptions)
-      .values({
-        userId,
-        feedId: feedRow.id,
-        folderId: input.folderId ?? null,
-        customTitle: input.title ?? null,
-      })
-      .onConflictDoNothing({ target: [subscriptions.userId, subscriptions.feedId] })
-      .returning();
+    const feedId = feedRow.id;
+    let subscription: typeof subscriptions.$inferSelect | null;
+    try {
+      subscription = await withUserQuota(userId, async (tx) => {
+        const [row] = await tx
+          .insert(subscriptions)
+          .values({
+            userId,
+            feedId,
+            folderId: input.folderId ?? null,
+            customTitle: input.title ?? null,
+          })
+          .onConflictDoNothing({ target: [subscriptions.userId, subscriptions.feedId] })
+          .returning();
+        return row ?? null;
+      });
+    } catch (err) {
+      if (newFeedId) await dropNewFeedIfUnused(newFeedId);
+      throw err;
+    }
     // The feed's articles were stored before this user subscribed, so their
     // filter rules have not seen them yet (SPEC-025).
-    if (subscription) await applyRulesToNewSubscription(userId, feedRow.id);
+    if (subscription) await applyRulesToNewSubscription(userId, feedId);
 
-    return reply.code(201).send({ subscription: subscription ?? null, feed: feedRow });
+    return reply.code(201).send({ subscription, feed: feedRow });
   });
 
   // Move / rename / reorder a subscription. :id is the subscription id.
@@ -303,24 +320,22 @@ export async function feedRoutes(app: FastifyInstance): Promise<void> {
 
     // Resolve the target feed, creating and validating it when new.
     let [target] = await db.select().from(feeds).where(eq(feeds.feedUrl, feedUrl)).limit(1);
+    let newFeedId: string | null = null;
     if (!target) {
-      const feedQuota = await feedQuotaError(userId);
+      // The move gives up the old feed, so that one does not count.
+      const feedQuota = await feedQuotaError(userId, sub.feedId);
       if (feedQuota) return reply.code(400).send(feedQuota);
       const [created] = await db
         .insert(feeds)
         .values({ feedUrl, createdByUserId: userId })
         .onConflictDoUpdate({ target: feeds.feedUrl, set: { updatedAt: new Date() } })
         .returning();
+      newFeedId = created!.id;
       await fetchAndStoreFeed(created!);
       [target] = await db.select().from(feeds).where(eq(feeds.id, created!.id)).limit(1);
       if (target!.lastError) {
         // Not a valid/reachable feed: drop the orphan row we just made and reject.
-        const [used] = await db
-          .select({ id: subscriptions.id })
-          .from(subscriptions)
-          .where(eq(subscriptions.feedId, target!.id))
-          .limit(1);
-        if (!used) await db.delete(feeds).where(eq(feeds.id, target!.id));
+        await dropNewFeedIfUnused(newFeedId);
         return reply.code(422).send({
           error: 'invalid_feed',
           message: `Could not fetch a valid feed at that URL: ${target!.lastError}`,
@@ -348,7 +363,14 @@ export async function feedRoutes(app: FastifyInstance): Promise<void> {
     }
 
     const oldFeedId = sub.feedId;
-    await db.update(subscriptions).set({ feedId: target!.id }).where(eq(subscriptions.id, id));
+    try {
+      await withUserQuota(userId, (tx) =>
+        tx.update(subscriptions).set({ feedId: target!.id }).where(eq(subscriptions.id, id)),
+      );
+    } catch (err) {
+      if (newFeedId) await dropNewFeedIfUnused(newFeedId);
+      throw err;
+    }
 
     // Drop the previous feed if this was its last subscriber.
     const [stillUsed] = await db
@@ -385,9 +407,6 @@ export async function feedRoutes(app: FastifyInstance): Promise<void> {
       .limit(1);
     if (!feed) return reply.code(404).send(notFound);
 
-    const quota = await subscriptionQuotaError(userId);
-    if (quota) return reply.code(400).send(quota);
-
     let folderId = input.folderId;
     if (folderId) {
       const [folder] = await db
@@ -398,7 +417,7 @@ export async function feedRoutes(app: FastifyInstance): Promise<void> {
       if (!folder) folderId = null;
     }
 
-    const id = await db.transaction(async (tx) => {
+    const id = await withUserQuota(userId, async (tx) => {
       const [row] = await tx
         .insert(subscriptions)
         .values({

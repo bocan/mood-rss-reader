@@ -114,16 +114,15 @@ test('POST /feeds/refresh force-fetches all of the caller’s feeds only', async
 test('blocks creating a new feed over the per-user feed quota', async () => {
   env.MAX_FEEDS_PER_USER = 2;
   const user = await seedUser();
+  // The old feed is someone else's, so leaving it does not free a slot.
   const oldFeed = await seedFeed({ feedUrl: 'https://old.example/feed.xml' });
-  await seedFeed({ feedUrl: 'https://other.example/feed.xml' });
-  await db
-    .update(feeds)
-    .set({ createdByUserId: user.id })
-    .where(eq(feeds.feedUrl, 'https://old.example/feed.xml'));
-  await db
-    .update(feeds)
-    .set({ createdByUserId: user.id })
-    .where(eq(feeds.feedUrl, 'https://other.example/feed.xml'));
+  for (const n of [1, 2]) {
+    const own = await seedFeed({
+      feedUrl: `https://own-${n}.example/feed.xml`,
+      createdByUserId: user.id,
+    });
+    await seedSubscription(user.id, own.id);
+  }
   const sub = await seedSubscription(user.id, oldFeed.id);
   const cookie = await loginAs(user);
 
@@ -133,6 +132,22 @@ test('blocks creating a new feed over the per-user feed quota', async () => {
   expect(fetchAndStoreFeed).not.toHaveBeenCalled();
   const [row] = await db.select().from(subscriptions).where(eq(subscriptions.id, sub.id));
   expect(row!.feedId).toBe(oldFeed.id);
+});
+
+test('a user at the feed quota can still move their own feed', async () => {
+  env.MAX_FEEDS_PER_USER = 1;
+  const user = await seedUser();
+  const oldFeed = await seedFeed({
+    feedUrl: 'https://old.example/feed.xml',
+    createdByUserId: user.id,
+  });
+  const sub = await seedSubscription(user.id, oldFeed.id);
+  const cookie = await loginAs(user);
+
+  const res = await changeUrl(cookie, sub.id, 'https://new.example/feed.xml');
+  expect(res.statusCode).toBe(200);
+  const [row] = await db.select().from(subscriptions).where(eq(subscriptions.id, sub.id));
+  expect(row!.feedId).not.toBe(oldFeed.id);
 });
 
 test('a no-op change to the same URL returns 200 without fetching', async () => {

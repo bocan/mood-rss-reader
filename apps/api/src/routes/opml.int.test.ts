@@ -184,16 +184,39 @@ test('stops new subscriptions at the per-user subscription quota', async () => {
   for (const failed of body.failed) {
     expect(failed.reason).toContain('You can follow up to 2 feeds');
   }
-  expect(fetchAndStoreFeed).toHaveBeenCalledTimes(2);
   const rows = await db.select().from(subscriptions).where(eq(subscriptions.userId, user.id));
   expect(rows).toHaveLength(2);
+  // Refused feeds leave no row behind.
+  expect(await db.select().from(feeds)).toHaveLength(2);
+});
+
+test('a dead feed does not take the last quota slot from a good one', async () => {
+  env.MAX_SUBSCRIPTIONS_PER_USER = 1;
+  const user = await seedUser();
+  const cookie = await loginAs(user);
+  fetchAndStoreFeed.mockImplementationOnce(async (feed) => {
+    await db.update(feeds).set({ lastError: 'not a feed' }).where(eq(feeds.id, feed!.id));
+  });
+
+  const res = await importOpml(
+    cookie,
+    wrap(
+      '<outline text="Dead" xmlUrl="https://a.example/dead" />' +
+        '<outline text="Good" xmlUrl="https://a.example/good" />',
+    ),
+  );
+  expect(res.json()).toMatchObject({ feedsAdded: 1, failed: [{ reason: 'not a feed' }] });
 });
 
 test('fails new feeds that exceed the per-user feed quota', async () => {
   env.MAX_FEEDS_PER_USER = 1;
   const user = await seedUser();
   const cookie = await loginAs(user);
-  await seedFeed({ feedUrl: 'https://owned.example/rss', createdByUserId: user.id });
+  const owned = await seedFeed({
+    feedUrl: 'https://owned.example/rss',
+    createdByUserId: user.id,
+  });
+  await seedSubscription(user.id, owned.id);
 
   const res = await importOpml(
     cookie,
