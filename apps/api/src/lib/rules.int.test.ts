@@ -16,7 +16,17 @@ vi.mock('undici', () => ({
   request: vi.fn(async (url: string) => {
     const body = responses.get(url);
     if (body === undefined) throw new Error(`no mock for ${url}`);
-    return { statusCode: 200, headers: {}, body: { text: async () => body } };
+    return {
+      statusCode: 200,
+      headers: {},
+      body: {
+        async *[Symbol.asyncIterator]() {
+          yield Buffer.from(body, 'utf8');
+        },
+        destroy() {},
+        text: async () => body,
+      },
+    };
   }),
   buildConnector: () => () => {},
   Agent: class {

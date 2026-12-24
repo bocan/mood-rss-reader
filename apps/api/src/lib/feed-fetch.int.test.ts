@@ -14,7 +14,17 @@ vi.mock('undici', () => ({
   request: vi.fn(async (url: string) => {
     const r = responses.get(url);
     if (!r) throw new Error('getaddrinfo EAI_AGAIN example');
-    return { statusCode: r.statusCode, headers: {}, body: { text: async () => r.body ?? '' } };
+    return {
+      statusCode: r.statusCode,
+      headers: {},
+      body: {
+        async *[Symbol.asyncIterator]() {
+          yield Buffer.from(r.body ?? '', 'utf8');
+        },
+        destroy() {},
+        text: async () => r.body ?? '',
+      },
+    };
   }),
   // Stubs so the module-level composed dispatcher constructs without a network.
   buildConnector: () => () => {},
@@ -26,7 +36,7 @@ vi.mock('undici', () => ({
   interceptors: { redirect: () => ({}) },
 }));
 
-const { fetchAndStoreFeed } = await import('./feed-fetch.js');
+const { FEED_FETCH_LIMITS, fetchAndStoreFeed } = await import('./feed-fetch.js');
 const { db } = await import('../db/index.js');
 const { articles, feeds } = await import('../db/schema.js');
 const { loginAs, resetDb, seedArticle, seedFeed, seedSubscription, seedUser } =
@@ -216,6 +226,27 @@ test('keeps feed links padded with newlines and spaces', async () => {
   const [article] = await db.select().from(articles).where(eq(articles.feedId, feed.id));
   expect(article).toBeDefined();
   expect(article!.url).toBe('https://site.example/post');
+});
+
+test('caps stored items per poll and inserts them in batches', async () => {
+  const feed = await seedFeed();
+  const item = (i: number) =>
+    `<item><title>Item ${i}</title><link>https://site.example/${i}</link><guid>g${i}</guid></item>`;
+  const items = Array.from({ length: FEED_FETCH_LIMITS.items + 250 }, (_, i) => item(i)).join('');
+  responses.set(feed.feedUrl, {
+    statusCode: 200,
+    body:
+      '<?xml version="1.0"?><rss version="2.0"><channel><title>Many</title>' +
+      `<link>https://site.example</link>${items}</channel></rss>`,
+  });
+
+  await fetchAndStoreFeed(feed);
+
+  const rows = await db
+    .select({ id: articles.id })
+    .from(articles)
+    .where(eq(articles.feedId, feed.id));
+  expect(rows).toHaveLength(FEED_FETCH_LIMITS.items);
 });
 
 test('drops unsafe feed metadata and article URLs from a fetched feed', async () => {

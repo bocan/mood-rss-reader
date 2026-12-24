@@ -22,7 +22,13 @@ vi.mock('undici', () => ({
     return {
       statusCode: r.statusCode ?? 200,
       headers: r.headers ?? {},
-      body: { text: async () => r.body ?? '' },
+      body: {
+        async *[Symbol.asyncIterator]() {
+          yield Buffer.from(r.body ?? '', 'utf8');
+        },
+        destroy() {},
+        text: async () => r.body ?? '',
+      },
     };
   }),
   // Stubs so the module-level composed dispatcher constructs without a network.
@@ -37,6 +43,7 @@ vi.mock('undici', () => ({
 
 // Import after the mock is registered.
 const {
+  FEED_FETCH_LIMITS,
   discoverFeedCandidates,
   extractEnclosure,
   fetchAndParseFeed,
@@ -45,6 +52,7 @@ const {
   resolveFavicon,
   socialFeedProbes,
 } = await import('./feed-fetch.js');
+const { ResponseTooLargeError } = await import('./http-dispatcher.js');
 const { request } = await import('undici');
 
 const RSS = (title = 'My Feed') =>
@@ -123,6 +131,14 @@ describe('discoverFeedCandidates', () => {
     vi.mocked(request).mockClear();
     expect(await discoverFeedCandidates('http://127.0.0.1:18099/')).toEqual([]);
     expect(request).not.toHaveBeenCalled();
+  });
+
+  test('rejects an oversized homepage body without probing fallbacks', async () => {
+    const url = 'https://huge.example/';
+    responses.set(url, html('x'.repeat(FEED_FETCH_LIMITS.discoveryBytes + 1)));
+    vi.mocked(request).mockClear();
+    expect(await discoverFeedCandidates(url)).toEqual([]);
+    expect(vi.mocked(request)).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -462,6 +478,35 @@ describe('feedArticleRows URL safety', () => {
   });
 });
 
+describe('feedArticleRows limits', () => {
+  test('caps the item count and text field lengths', () => {
+    const items = Array.from({ length: FEED_FETCH_LIMITS.items + 25 }, (_, i) =>
+      i === 0
+        ? {
+            guid: 'g0',
+            link: 'https://ex.com/0',
+            title: 't'.repeat(FEED_FETCH_LIMITS.titleChars + 100),
+            creator: 'a'.repeat(FEED_FETCH_LIMITS.authorChars + 100),
+            summary: 's'.repeat(FEED_FETCH_LIMITS.summaryChars + 100),
+            content: 'b'.repeat(FEED_FETCH_LIMITS.contentHtmlChars + 1000),
+          }
+        : { guid: `g${i}`, link: `https://ex.com/${i}`, title: `Item ${i}` },
+    );
+    const parsed = {
+      link: 'https://ex.com',
+      items,
+    } as unknown as Parameters<typeof feedArticleRows>[1];
+
+    const rows = feedArticleRows('feed-1', parsed);
+    expect(rows).toHaveLength(FEED_FETCH_LIMITS.items);
+    expect(rows[0]!.title).toHaveLength(FEED_FETCH_LIMITS.titleChars);
+    expect(rows[0]!.author).toHaveLength(FEED_FETCH_LIMITS.authorChars);
+    expect(rows[0]!.summary).toHaveLength(FEED_FETCH_LIMITS.summaryChars);
+    expect(rows[0]!.contentHtml!.length).toBeLessThanOrEqual(FEED_FETCH_LIMITS.contentHtmlChars);
+    expect(rows[0]!.contentText!.length).toBeLessThanOrEqual(FEED_FETCH_LIMITS.contentTextChars);
+  });
+});
+
 describe('normalizeFeedUrl', () => {
   test('strips a trailing slash from a path (the day2cloud duplicate)', () => {
     expect(normalizeFeedUrl('https://feeds.packetpushers.net/day2cloud/')).toBe(
@@ -614,5 +659,11 @@ describe('fetchAndParseFeed', () => {
     const url = 'https://site.example/feed';
     responses.set(url, { statusCode: 500 });
     await expect(fetchAndParseFeed(url)).rejects.toThrow('HTTP 500');
+  });
+
+  test('rejects a feed body over the size limit', async () => {
+    const url = 'https://site.example/huge';
+    responses.set(url, { body: 'x'.repeat(FEED_FETCH_LIMITS.feedBytes + 1) });
+    await expect(fetchAndParseFeed(url)).rejects.toBeInstanceOf(ResponseTooLargeError);
   });
 });

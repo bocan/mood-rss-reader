@@ -24,7 +24,14 @@ vi.mock('undici', () => ({
     return {
       statusCode: r.statusCode ?? 200,
       headers: r.headers ?? { 'content-type': 'text/html' },
-      body: { text: async () => r.body ?? '', dump: async () => {} },
+      body: {
+        async *[Symbol.asyncIterator]() {
+          yield Buffer.from(r.body ?? '', 'utf8');
+        },
+        destroy() {},
+        dump: async () => {},
+        text: async () => r.body ?? '',
+      },
     };
   }),
   buildConnector: () => () => {},

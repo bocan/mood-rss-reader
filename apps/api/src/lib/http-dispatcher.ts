@@ -1,3 +1,4 @@
+import type { IncomingHttpHeaders } from 'node:http';
 import { isIP } from 'node:net';
 import { Agent, buildConnector, interceptors, request } from 'undici';
 import {
@@ -30,6 +31,48 @@ export const AGENT_OPTIONS = {
   autoSelectFamily: true,
   autoSelectFamilyAttemptTimeout: CONNECT_ATTEMPT_TIMEOUT_MS,
 } satisfies Agent.Options;
+
+/** Default timeouts for publicRequest() calls that do not set their own. */
+export const DEFAULT_HEADERS_TIMEOUT_MS = 10_000;
+export const DEFAULT_BODY_TIMEOUT_MS = 20_000;
+
+export class FetchDeadlineError extends Error {
+  constructor(deadlineMs: number) {
+    super(`Fetch timed out after ${deadlineMs}ms`);
+    this.name = 'FetchDeadlineError';
+  }
+}
+
+export class ResponseTooLargeError extends Error {
+  constructor(maxBytes: number) {
+    super(`Response body exceeds the ${maxBytes} byte limit`);
+    this.name = 'ResponseTooLargeError';
+  }
+}
+
+export interface PublicFetchRequestOptions {
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
+  headersTimeout?: number;
+  bodyTimeout?: number;
+  /** Total time for connecting, waiting for headers, and reading the body. */
+  deadlineMs: number;
+}
+
+export interface PublicFetchTextOptions extends PublicFetchRequestOptions {
+  /** Maximum response body bytes to buffer before rejecting the fetch. */
+  maxBytes: number;
+}
+
+export interface PublicFetchResponse {
+  statusCode: number;
+  headers: IncomingHttpHeaders;
+}
+
+export interface PublicTextResponse extends PublicFetchResponse {
+  body: string;
+}
 
 function stripBrackets(hostname: string): string {
   return hostname.startsWith('[') && hostname.endsWith(']') ? hostname.slice(1, -1) : hostname;
@@ -72,14 +115,118 @@ export const dispatcher = new Agent({ connect: guardedConnect }).compose(
 );
 
 /**
- * The one way outbound client code should fetch a URL. Validates the URL and
- * uses the guarded dispatcher; do not call undici's request() directly from
- * fetch paths.
+ * The low-level way outbound client code starts a request. It validates the
+ * URL, applies default header and body timeouts, and uses the guarded
+ * dispatcher. Untrusted response bodies must go through publicFetchText() or
+ * publicFetchHeaders(); do not read them without a size limit.
  */
 export async function publicRequest(
   url: string,
   opts: Omit<NonNullable<Parameters<typeof request>[1]>, 'dispatcher'> = {},
 ) {
   await assertPublicUrl(url);
-  return request(url, { ...opts, dispatcher });
+  return request(url, {
+    ...opts,
+    headersTimeout: opts.headersTimeout ?? DEFAULT_HEADERS_TIMEOUT_MS,
+    bodyTimeout: opts.bodyTimeout ?? DEFAULT_BODY_TIMEOUT_MS,
+    dispatcher,
+  });
+}
+
+function firstHeader(value: string | string[] | undefined): string | undefined {
+  return Array.isArray(value) ? value[0] : value;
+}
+
+/**
+ * Run one operation under a wall-clock deadline. undici's bodyTimeout only
+ * limits the gap between body chunks, so a server that trickles bytes can hold
+ * a request open forever without this. Aborting the signal cancels the request
+ * and destroys the response stream.
+ */
+async function withDeadline<T>(
+  deadlineMs: number,
+  run: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  let timedOut = false;
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, deadlineMs);
+  timer.unref();
+  try {
+    return await run(controller.signal);
+  } catch (err) {
+    if (timedOut) throw new FetchDeadlineError(deadlineMs);
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Read only status and headers, then destroy the response body unread. */
+export async function publicFetchHeaders(
+  url: string,
+  opts: PublicFetchRequestOptions,
+): Promise<PublicFetchResponse> {
+  return withDeadline(opts.deadlineMs, async (signal) => {
+    const res = await publicRequest(url, {
+      method: opts.method ?? 'GET',
+      headers: opts.headers,
+      body: opts.body,
+      headersTimeout: opts.headersTimeout,
+      bodyTimeout: opts.bodyTimeout,
+      signal,
+    });
+    res.body.destroy();
+    return { statusCode: res.statusCode, headers: res.headers };
+  });
+}
+
+/**
+ * Fetch a URL and read its body as UTF-8 text with a byte cap and a total
+ * wall-clock deadline. The body is streamed and the read stops at the first
+ * chunk that would exceed maxBytes. No compression is requested, so the raw
+ * byte count is also the decoded byte count.
+ */
+export async function publicFetchText(
+  url: string,
+  opts: PublicFetchTextOptions,
+): Promise<PublicTextResponse> {
+  return withDeadline(opts.deadlineMs, async (signal) => {
+    const res = await publicRequest(url, {
+      method: opts.method ?? 'GET',
+      headers: opts.headers,
+      body: opts.body,
+      headersTimeout: opts.headersTimeout,
+      bodyTimeout: opts.bodyTimeout,
+      signal,
+    });
+
+    const declared = Number(firstHeader(res.headers['content-length']));
+    if (Number.isFinite(declared) && declared > opts.maxBytes) {
+      res.body.destroy();
+      throw new ResponseTooLargeError(opts.maxBytes);
+    }
+
+    const chunks: Buffer[] = [];
+    let total = 0;
+    try {
+      for await (const chunk of res.body) {
+        const buf =
+          typeof chunk === 'string' ? Buffer.from(chunk) : Buffer.from(chunk as Uint8Array);
+        total += buf.length;
+        if (total > opts.maxBytes) throw new ResponseTooLargeError(opts.maxBytes);
+        chunks.push(buf);
+      }
+    } catch (err) {
+      res.body.destroy();
+      throw err;
+    }
+    return {
+      statusCode: res.statusCode,
+      headers: res.headers,
+      body: Buffer.concat(chunks).toString('utf8'),
+    };
+  });
 }

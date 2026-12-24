@@ -1,6 +1,6 @@
 import type { IncomingHttpHeaders } from 'node:http';
 import type { ArticleEmbeddable } from '@rss/shared';
-import { publicRequest } from './http-dispatcher.js';
+import { publicFetchHeaders } from './http-dispatcher.js';
 import { BROWSER_LIKE_USER_AGENT } from './user-agent.js';
 
 const TIMEOUT_MS = 10_000;
@@ -91,13 +91,13 @@ export async function checkEmbeddable(url: string, appOrigin: string): Promise<A
 
   try {
     // GET, not HEAD: some sites answer HEAD with other headers, or refuse it.
-    const res = await publicRequest(url, {
+    const res = await publicFetchHeaders(url, {
       method: 'GET',
       headersTimeout: TIMEOUT_MS,
       bodyTimeout: TIMEOUT_MS,
+      deadlineMs: TIMEOUT_MS,
       headers: { 'user-agent': BROWSER_LIKE_USER_AGENT, accept: 'text/html,application/xhtml+xml' },
     });
-    await res.body.dump(); // only the headers matter; free the socket
     const reason = frameBlock(res.headers, appOrigin, url);
     return { embeddable: reason === null, reason };
   } catch {

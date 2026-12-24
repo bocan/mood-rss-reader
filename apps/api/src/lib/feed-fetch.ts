@@ -6,7 +6,7 @@ import Parser from 'rss-parser';
 import { db } from '../db/index.js';
 import { articles, feeds } from '../db/schema.js';
 import { errorMessage } from './error-message.js';
-import { publicRequest } from './http-dispatcher.js';
+import { publicFetchText } from './http-dispatcher.js';
 import {
   extractText,
   htmlToText,
@@ -26,6 +26,36 @@ type NewArticleInsert = typeof articles.$inferInsert;
 // Single shared parser instance (used here and, indirectly, by the worker).
 const parser = new Parser({ timeout: 15_000 });
 type ParsedFeed = Awaited<ReturnType<typeof parser.parseString>>;
+
+// Bounds for untrusted fetches and stored feed data. These keep one hostile
+// feed from holding memory, a worker slot, or a large database write.
+export const FEED_FETCH_LIMITS = {
+  feedBytes: 5 * 1024 * 1024,
+  discoveryBytes: 2 * 1024 * 1024,
+  faviconHtmlBytes: 512 * 1024,
+  items: 1000,
+  titleChars: 1024,
+  authorChars: 512,
+  guidChars: 2048,
+  urlChars: 4096,
+  summaryChars: 4096,
+  contentTextChars: 64 * 1024,
+  contentHtmlChars: 512 * 1024,
+  descriptionChars: 8192,
+} as const;
+
+const FEED_FETCH_DEADLINE_MS = 20_000;
+const FEED_HEADERS_TIMEOUT_MS = 10_000;
+const FEED_BODY_TIMEOUT_MS = 15_000;
+const DISCOVERY_DEADLINE_MS = 15_000;
+const DISCOVERY_HEADERS_TIMEOUT_MS = 10_000;
+const DISCOVERY_BODY_TIMEOUT_MS = 10_000;
+const FAVICON_DEADLINE_MS = 10_000;
+const FAVICON_HEADERS_TIMEOUT_MS = 10_000;
+const FAVICON_BODY_TIMEOUT_MS = 10_000;
+const DISCOVERY_PROBE_CONCURRENCY = 2;
+const ARTICLE_INSERT_BATCH_SIZE = 100;
+const MAX_ENCLOSURE_TYPE_CHARS = 128;
 
 // Content types that indicate a URL is already a feed, not an HTML page.
 const FEED_CONTENT_TYPES = [
@@ -61,22 +91,41 @@ function firstHeader(value: string | string[] | undefined): string | undefined {
   return value;
 }
 
+interface HttpGetOptions {
+  headers?: Record<string, string>;
+  maxBytes: number;
+  deadlineMs: number;
+  headersTimeoutMs: number;
+  bodyTimeoutMs: number;
+}
+
+const DISCOVERY_FETCH = {
+  maxBytes: FEED_FETCH_LIMITS.discoveryBytes,
+  deadlineMs: DISCOVERY_DEADLINE_MS,
+  headersTimeoutMs: DISCOVERY_HEADERS_TIMEOUT_MS,
+  bodyTimeoutMs: DISCOVERY_BODY_TIMEOUT_MS,
+} as const;
+
 /**
  * Low-level GET used by every fetch below so the user-agent, redirect handling,
- * and body read are consistent. The shared guarded dispatcher follows
- * redirects and blocks internal address ranges.
+ * timeout, and bounded body read are consistent. The shared guarded dispatcher
+ * follows redirects and blocks internal address ranges.
  */
 async function httpGet(
   url: string,
-  extraHeaders: Record<string, string> = {},
+  opts: HttpGetOptions,
 ): Promise<{ statusCode: number; headers: IncomingHttpHeaders; body: string; finalUrl: string }> {
-  const res = await publicRequest(url, {
-    headers: { 'user-agent': USER_AGENT, ...extraHeaders },
+  const res = await publicFetchText(url, {
+    headers: { 'user-agent': USER_AGENT, ...opts.headers },
+    headersTimeout: opts.headersTimeoutMs,
+    bodyTimeout: opts.bodyTimeoutMs,
+    deadlineMs: opts.deadlineMs,
+    maxBytes: opts.maxBytes,
   });
   return {
     statusCode: res.statusCode,
     headers: res.headers,
-    body: await res.body.text(),
+    body: res.body,
     // undici request() does not expose the post-redirect URL; keep the
     // requested URL for href resolution.
     finalUrl: url,
@@ -114,7 +163,13 @@ export async function fetchAndParseFeed(
   if (opts.etag) extra['if-none-match'] = opts.etag;
   if (opts.lastModified) extra['if-modified-since'] = opts.lastModified;
 
-  const res = await httpGet(feedUrl, extra);
+  const res = await httpGet(feedUrl, {
+    headers: extra,
+    maxBytes: FEED_FETCH_LIMITS.feedBytes,
+    deadlineMs: FEED_FETCH_DEADLINE_MS,
+    headersTimeoutMs: FEED_HEADERS_TIMEOUT_MS,
+    bodyTimeoutMs: FEED_BODY_TIMEOUT_MS,
+  });
   if (res.statusCode === 304) return { status: 'not-modified' };
   if (res.statusCode >= 400) throw new Error(`HTTP ${res.statusCode}`);
 
@@ -207,6 +262,7 @@ export function extractEnclosure(
   if (!enclosure?.url) return null;
   const type = (enclosure.type ?? '').trim().toLowerCase();
   if (!type.startsWith('audio/') && !type.startsWith('video/')) return null;
+  if (type.length > MAX_ENCLOSURE_TYPE_CHARS) return null;
   const url = toSafeHttpUrl(enclosure.url, baseUrl);
   return url ? { url, type } : null;
 }
@@ -255,48 +311,69 @@ function authorText(item: { creator?: unknown; author?: unknown }): string | nul
   return asText(a);
 }
 
+function capText(value: string | null, maxChars: number): string | null {
+  if (!value) return null;
+  return value.length > maxChars ? value.slice(0, maxChars) : value;
+}
+
+function capUrl(value: string | null): string | null {
+  return value && value.length <= FEED_FETCH_LIMITS.urlChars ? value : null;
+}
+
 export function feedArticleRows(feedId: string, parsed: ParsedFeed): NewArticleInsert[] {
-  const feedSiteUrl = toSafeHttpUrl(parsed.link);
+  const feedSiteUrl = capUrl(toSafeHttpUrl(parsed.link));
   return parsed.items
+    .slice(0, FEED_FETCH_LIMITS.items)
     .map((item): NewArticleInsert | null => {
-      const guid = asId(item.guid) ?? asId(item.link) ?? asId(item.id);
+      const guid = capText(
+        asId(item.guid) ?? asId(item.link) ?? asId(item.id),
+        FEED_FETCH_LIMITS.guidChars,
+      );
       if (!guid) return null;
       const rawContent = item['content:encoded'] ?? item.content ?? null;
       const raw = typeof rawContent === 'string' ? rawContent : asText(rawContent);
-      const url = toSafeHttpUrl(asId(item.link), feedSiteUrl);
+      const url = capUrl(toSafeHttpUrl(asId(item.link), feedSiteUrl));
       const baseUrl = url ?? feedSiteUrl;
       const rawSummary = asText(item.summary);
       // With no body, an HTML summary is the body (#47): some Atom feeds (e.g.
       // simonwillison.net) send the whole post in <summary type="html">.
       const bodyHtml = raw || (rawSummary && looksLikeHtml(rawSummary) ? rawSummary : null);
-      const cleanHtml = bodyHtml ? sanitizeArticleHtml(bodyHtml, baseUrl) : null;
+      const cappedBodyHtml = capText(bodyHtml, FEED_FETCH_LIMITS.contentHtmlChars);
+      const cleanHtml = capText(
+        cappedBodyHtml ? sanitizeArticleHtml(cappedBodyHtml, baseUrl) : null,
+        FEED_FETCH_LIMITS.contentHtmlChars,
+      );
       // Search text: prefer the body, fall back to the summary so summary-only
       // feeds stay searchable (SPEC-006). searchVector regenerates on write.
       // contentSnippet is already plain text; an Atom summary may be HTML
       // (type="html"), so strip it to text before it reaches a card.
-      const summaryText =
-        asText(item.contentSnippet) ?? (rawSummary ? htmlToText(rawSummary) || null : null);
-      const contentText = cleanHtml
-        ? extractText(cleanHtml)
-        : summaryText
-          ? extractText(summaryText)
-          : null;
+      const summarySource = capText(rawSummary, FEED_FETCH_LIMITS.summaryChars);
+      const summaryText = capText(
+        asText(item.contentSnippet) ?? (summarySource ? htmlToText(summarySource) || null : null),
+        FEED_FETCH_LIMITS.summaryChars,
+      );
+      const contentText = capText(
+        cleanHtml ? extractText(cleanHtml) : summaryText ? extractText(summaryText) : null,
+        FEED_FETCH_LIMITS.contentTextChars,
+      );
       const enclosure = extractEnclosure(item as Record<string, unknown>, baseUrl);
+      const rawSummaryHtml = capText(
+        typeof item.summary === 'string' ? item.summary : null,
+        FEED_FETCH_LIMITS.contentHtmlChars,
+      );
       return {
         feedId,
         guid,
         url,
-        title: asText(item.title),
-        author: authorText(item),
+        title: capText(asText(item.title), FEED_FETCH_LIMITS.titleChars),
+        author: capText(authorText(item), FEED_FETCH_LIMITS.authorChars),
         contentHtml: cleanHtml,
         contentText,
-        imageUrl: extractImageUrl(
-          [cleanHtml, typeof item.summary === 'string' ? item.summary : null],
-          item as Record<string, unknown>,
-          baseUrl,
+        imageUrl: capUrl(
+          extractImageUrl([cleanHtml, rawSummaryHtml], item as Record<string, unknown>, baseUrl),
         ),
-        enclosureUrl: enclosure?.url ?? null,
-        enclosureType: enclosure?.type ?? null,
+        enclosureUrl: capUrl(enclosure?.url ?? null),
+        enclosureType: enclosure ? capText(enclosure.type, MAX_ENCLOSURE_TYPE_CHARS) : null,
         summary: summaryText,
         publishedAt: item.isoDate ? new Date(item.isoDate) : null,
         sanitizedAt: new Date(),
@@ -312,7 +389,7 @@ export function feedArticleRows(feedId: string, parsed: ParsedFeed): NewArticleI
  * URL; an unsafe icon href also falls back to /favicon.ico.
  */
 export function resolveFavicon(siteUrl: string, html?: string): string | null {
-  const base = toSafeHttpUrl(siteUrl);
+  const base = capUrl(toSafeHttpUrl(siteUrl));
   if (!base) return null;
 
   if (html) {
@@ -327,12 +404,29 @@ export function resolveFavicon(siteUrl: string, html?: string): string | null {
       links.find((l) => relTokens(l).includes('apple-touch-icon'));
     const href = pick?.getAttribute('href');
     if (href) {
-      const resolved = toSafeHttpUrl(href, base);
+      const resolved = capUrl(toSafeHttpUrl(href, base));
       if (resolved) return resolved;
     }
   }
 
-  return toSafeHttpUrl('/favicon.ico', base);
+  return capUrl(toSafeHttpUrl('/favicon.ico', base));
+}
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  run: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  async function worker(): Promise<void> {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await run(items[index]!);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
 }
 
 async function parsesAsFeed(body: string): Promise<ParsedFeed | null> {
@@ -390,7 +484,7 @@ export async function discoverFeedCandidates(url: string): Promise<FeedCandidate
   // URLs only look like a profile (medium.com/@user) still resolves.
   for (const probeUrl of socialFeedProbes(url)) {
     try {
-      const probe = await httpGet(probeUrl);
+      const probe = await httpGet(probeUrl, DISCOVERY_FETCH);
       if (probe.statusCode < 400) {
         const parsed = await parsesAsFeed(probe.body);
         if (parsed) return [{ feedUrl: probeUrl, title: parsed.title ?? null }];
@@ -402,7 +496,7 @@ export async function discoverFeedCandidates(url: string): Promise<FeedCandidate
 
   let res: Awaited<ReturnType<typeof httpGet>>;
   try {
-    res = await httpGet(url);
+    res = await httpGet(url, DISCOVERY_FETCH);
   } catch {
     return [];
   }
@@ -442,18 +536,20 @@ export async function discoverFeedCandidates(url: string): Promise<FeedCandidate
     } catch {
       origin = url;
     }
-    const probes = await Promise.all(
-      FALLBACK_PATHS.map(async (path): Promise<FeedCandidate | null> => {
+    const probes = await mapWithConcurrency(
+      FALLBACK_PATHS,
+      DISCOVERY_PROBE_CONCURRENCY,
+      async (path): Promise<FeedCandidate | null> => {
         try {
           const probeUrl = new URL(path, origin).href;
-          const probe = await httpGet(probeUrl);
+          const probe = await httpGet(probeUrl, DISCOVERY_FETCH);
           if (probe.statusCode >= 400) return null;
           const parsed = await parsesAsFeed(probe.body);
           return parsed ? { feedUrl: probeUrl, title: parsed.title ?? null } : null;
         } catch {
           return null;
         }
-      }),
+      },
     );
     for (const p of probes) if (p) candidates.push(p);
   }
@@ -473,33 +569,45 @@ export async function discoverFeedCandidates(url: string): Promise<FeedCandidate
 export async function storeNewArticles(feedId: string, rows: NewArticleInsert[]): Promise<void> {
   if (rows.length === 0) return;
   await adoptRenamedEntries(feedId, rows);
-  const written = await db
-    .insert(articles)
-    .values(rows)
-    .onConflictDoUpdate({
-      target: [articles.feedId, articles.guid],
-      // A stored article never changes, except to fill a gap from a later
-      // fetch: an enclosure, or a body (#47: rows stored before HTML summaries
-      // became the body, which is still in the feed). Each field keeps its
-      // stored value when it has one.
-      set: {
-        enclosureUrl: sql`coalesce(${articles.enclosureUrl}, excluded.enclosure_url)`,
-        enclosureType: sql`case when ${articles.enclosureUrl} is null then excluded.enclosure_type else ${articles.enclosureType} end`,
-        contentHtml: sql`coalesce(${articles.contentHtml}, excluded.content_html)`,
-      },
-      setWhere: sql`(${articles.enclosureUrl} is null and excluded.enclosure_url is not null)
-        or (${articles.contentHtml} is null and excluded.content_html is not null)`,
-    })
-    .returning({
-      id: articles.id,
-      title: articles.title,
-      author: articles.author,
-      contentText: articles.contentText,
-      summary: articles.summary,
-      // Postgres sets xmax only on a row the upsert UPDATED (a gap filled
-      // above), so xmax = 0 means this call inserted it.
-      inserted: sql<boolean>`(xmax = 0)`,
-    });
+  const written: {
+    id: string;
+    title: string | null;
+    author: string | null;
+    contentText: string | null;
+    summary: string | null;
+    inserted: boolean;
+  }[] = [];
+  for (let offset = 0; offset < rows.length; offset += ARTICLE_INSERT_BATCH_SIZE) {
+    const batch = rows.slice(offset, offset + ARTICLE_INSERT_BATCH_SIZE);
+    const insertedRows = await db
+      .insert(articles)
+      .values(batch)
+      .onConflictDoUpdate({
+        target: [articles.feedId, articles.guid],
+        // A stored article never changes, except to fill a gap from a later
+        // fetch: an enclosure, or a body (#47: rows stored before HTML summaries
+        // became the body, which is still in the feed). Each field keeps its
+        // stored value when it has one.
+        set: {
+          enclosureUrl: sql`coalesce(${articles.enclosureUrl}, excluded.enclosure_url)`,
+          enclosureType: sql`case when ${articles.enclosureUrl} is null then excluded.enclosure_type else ${articles.enclosureType} end`,
+          contentHtml: sql`coalesce(${articles.contentHtml}, excluded.content_html)`,
+        },
+        setWhere: sql`(${articles.enclosureUrl} is null and excluded.enclosure_url is not null)
+          or (${articles.contentHtml} is null and excluded.content_html is not null)`,
+      })
+      .returning({
+        id: articles.id,
+        title: articles.title,
+        author: articles.author,
+        contentText: articles.contentText,
+        summary: articles.summary,
+        // Postgres sets xmax only on a row the upsert UPDATED (a gap filled
+        // above), so xmax = 0 means this call inserted it.
+        inserted: sql<boolean>`(xmax = 0)`,
+      });
+    written.push(...insertedRows);
+  }
   // Filter rules (SPEC-025) act on new articles only. Polling and WebSub
   // pushes both come through here, so both get them.
   await applyFilterRules(
@@ -584,7 +692,8 @@ export async function fetchAndStoreFeed(feed: FeedRow): Promise<void> {
     }
 
     const parsed = result.parsed;
-    const siteUrl = toSafeHttpUrl(parsed.link) ?? toSafeHttpUrl(feed.siteUrl) ?? null;
+    const siteUrl =
+      capUrl(toSafeHttpUrl(parsed.link)) ?? capUrl(toSafeHttpUrl(feed.siteUrl)) ?? null;
 
     // Resolve the favicon only on first success (when not already set), so
     // steady-state polling makes no extra request.
@@ -592,7 +701,14 @@ export async function fetchAndStoreFeed(feed: FeedRow): Promise<void> {
     if (!feed.faviconUrl && siteUrl) {
       let html: string | undefined;
       try {
-        html = (await httpGet(siteUrl)).body;
+        html = (
+          await httpGet(siteUrl, {
+            maxBytes: FEED_FETCH_LIMITS.faviconHtmlBytes,
+            deadlineMs: FAVICON_DEADLINE_MS,
+            headersTimeoutMs: FAVICON_HEADERS_TIMEOUT_MS,
+            bodyTimeoutMs: FAVICON_BODY_TIMEOUT_MS,
+          })
+        ).body;
       } catch {
         html = undefined;
       }
@@ -617,9 +733,12 @@ export async function fetchAndStoreFeed(feed: FeedRow): Promise<void> {
     await db
       .update(feeds)
       .set({
-        title: parsed.title ?? feed.title,
+        title: capText(parsed.title ?? feed.title, FEED_FETCH_LIMITS.titleChars),
         siteUrl,
-        description: parsed.description ?? feed.description,
+        description: capText(
+          parsed.description ?? feed.description,
+          FEED_FETCH_LIMITS.descriptionChars,
+        ),
         etag: result.etag ?? feed.etag,
         lastModified: result.lastModified ?? feed.lastModified,
         lastFetchedAt: new Date(),
