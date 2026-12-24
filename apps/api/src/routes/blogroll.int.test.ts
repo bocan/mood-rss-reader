@@ -1,7 +1,10 @@
+import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { mf2 } from 'microformats-parser';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { buildApp } from '../app.js';
+import { db } from '../db/index.js';
+import { feeds } from '../db/schema.js';
 import {
   loginAs,
   resetDb,
@@ -104,6 +107,21 @@ describe('public blogroll', () => {
     expect(feedNames).toEqual(expect.arrayContaining(['<script>Evil</script> Blog', 'Root Feed']));
     const root = cards.find((c) => c.properties.name?.[0] === 'Root Feed');
     expect(root?.properties.url).toEqual(['https://root.example']);
+  });
+
+  test('omits unsafe feed URLs and favicons from the public page', async () => {
+    const { inFolder } = await seedBlogroller();
+    await db
+      .update(feeds)
+      .set({ siteUrl: 'javascript:alert(1)', faviconUrl: 'data:text/html,<h1>x</h1>' })
+      .where(eq(feeds.id, inFolder.id));
+
+    const res = await app.inject({ method: 'GET', url: '/u/roller/blogroll' });
+    expect(res.statusCode).toBe(200);
+    expect(res.body).not.toContain('javascript:');
+    expect(res.body).not.toContain('data:text/html');
+    expect(res.body).toContain('&lt;script&gt;Evil&lt;/script&gt; Blog');
+    expect(res.body).toContain('href="https://root.example"');
   });
 
   test('cross-links appear when both surfaces are on', async () => {

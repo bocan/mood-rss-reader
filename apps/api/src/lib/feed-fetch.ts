@@ -16,6 +16,7 @@ import {
 } from './sanitize.js';
 import { findRenamedEntries } from './renamed-entries.js';
 import { applyFilterRules } from './rules.js';
+import { toSafeHttpUrl } from './safe-url.js';
 import { USER_AGENT } from './user-agent.js';
 import { discoverWebSubLinks, unsubscribeFromHub } from './websub.js';
 
@@ -127,18 +128,6 @@ export async function fetchAndParseFeed(
   };
 }
 
-/** Absolute http(s) URL, or null. Feed-controlled input is never trusted raw. */
-function toHttpUrl(value: string | undefined | null, baseUrl: string | null): string | null {
-  if (!value) return null;
-  try {
-    const url = baseUrl ? new URL(value, baseUrl) : new URL(value);
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
-    return url.href;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Canonical form of a feed URL for storage and lookup. Feeds are globally
  * deduplicated by exact string, so trivial variants of the same URL (trailing
@@ -185,20 +174,20 @@ export function extractImageUrl(
       const width = Number(img.getAttribute('width') ?? '0');
       const height = Number(img.getAttribute('height') ?? '0');
       if ((width > 0 && width <= 2) || (height > 0 && height <= 2)) continue;
-      const resolved = toHttpUrl(img.getAttribute('src'), baseUrl);
+      const resolved = toSafeHttpUrl(img.getAttribute('src'), baseUrl);
       if (resolved) return resolved;
     }
   }
 
   const enclosure = item.enclosure as { url?: string; type?: string } | undefined;
   if (enclosure?.url && (enclosure.type ?? '').startsWith('image')) {
-    const resolved = toHttpUrl(enclosure.url, baseUrl);
+    const resolved = toSafeHttpUrl(enclosure.url, baseUrl);
     if (resolved) return resolved;
   }
 
   for (const key of ['media:content', 'media:thumbnail']) {
     const media = item[key] as { $?: { url?: string } } | undefined;
-    const resolved = toHttpUrl(media?.$?.url, baseUrl);
+    const resolved = toSafeHttpUrl(media?.$?.url, baseUrl);
     if (resolved) return resolved;
   }
 
@@ -218,7 +207,7 @@ export function extractEnclosure(
   if (!enclosure?.url) return null;
   const type = (enclosure.type ?? '').trim().toLowerCase();
   if (!type.startsWith('audio/') && !type.startsWith('video/')) return null;
-  const url = toHttpUrl(enclosure.url, baseUrl);
+  const url = toSafeHttpUrl(enclosure.url, baseUrl);
   return url ? { url, type } : null;
 }
 
@@ -267,13 +256,15 @@ function authorText(item: { creator?: unknown; author?: unknown }): string | nul
 }
 
 export function feedArticleRows(feedId: string, parsed: ParsedFeed): NewArticleInsert[] {
+  const feedSiteUrl = toSafeHttpUrl(parsed.link);
   return parsed.items
     .map((item): NewArticleInsert | null => {
       const guid = asId(item.guid) ?? asId(item.link) ?? asId(item.id);
       if (!guid) return null;
       const rawContent = item['content:encoded'] ?? item.content ?? null;
       const raw = typeof rawContent === 'string' ? rawContent : asText(rawContent);
-      const baseUrl = asId(item.link) ?? parsed.link ?? null;
+      const url = toSafeHttpUrl(asId(item.link), feedSiteUrl);
+      const baseUrl = url ?? feedSiteUrl;
       const rawSummary = asText(item.summary);
       // With no body, an HTML summary is the body (#47): some Atom feeds (e.g.
       // simonwillison.net) send the whole post in <summary type="html">.
@@ -294,7 +285,7 @@ export function feedArticleRows(feedId: string, parsed: ParsedFeed): NewArticleI
       return {
         feedId,
         guid,
-        url: asId(item.link),
+        url,
         title: asText(item.title),
         author: authorText(item),
         contentHtml: cleanHtml,
@@ -317,14 +308,12 @@ export function feedArticleRows(feedId: string, parsed: ParsedFeed): NewArticleI
 
 /**
  * Resolve a site's favicon URL from its HTML (if provided), else fall back to
- * the origin's /favicon.ico. Returns null only when siteUrl is unparseable.
+ * the origin's /favicon.ico. Returns null when siteUrl is not a safe http(s)
+ * URL; an unsafe icon href also falls back to /favicon.ico.
  */
 export function resolveFavicon(siteUrl: string, html?: string): string | null {
-  try {
-    new URL(siteUrl);
-  } catch {
-    return null;
-  }
+  const base = toSafeHttpUrl(siteUrl);
+  if (!base) return null;
 
   if (html) {
     const root = parse(html);
@@ -338,19 +327,12 @@ export function resolveFavicon(siteUrl: string, html?: string): string | null {
       links.find((l) => relTokens(l).includes('apple-touch-icon'));
     const href = pick?.getAttribute('href');
     if (href) {
-      try {
-        return new URL(href, siteUrl).href;
-      } catch {
-        // fall through to /favicon.ico
-      }
+      const resolved = toSafeHttpUrl(href, base);
+      if (resolved) return resolved;
     }
   }
 
-  try {
-    return new URL('/favicon.ico', siteUrl).href;
-  } catch {
-    return null;
-  }
+  return toSafeHttpUrl('/favicon.ico', base);
 }
 
 async function parsesAsFeed(body: string): Promise<ParsedFeed | null> {
@@ -602,7 +584,7 @@ export async function fetchAndStoreFeed(feed: FeedRow): Promise<void> {
     }
 
     const parsed = result.parsed;
-    const siteUrl = parsed.link ?? feed.siteUrl ?? null;
+    const siteUrl = toSafeHttpUrl(parsed.link) ?? toSafeHttpUrl(feed.siteUrl) ?? null;
 
     // Resolve the favicon only on first success (when not already set), so
     // steady-state polling makes no extra request.

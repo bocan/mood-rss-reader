@@ -1,4 +1,5 @@
 import { esc, escMultiline } from './public-html.js';
+import { toSafeHttpUrl } from './safe-url.js';
 
 /** Everything the feed builders need about one shared item (SPEC-019). */
 export interface ShareFeedItem {
@@ -36,7 +37,7 @@ export function buildShareAtom(src: ShareFeedSource): string {
   const updated = (src.items[0]?.sharedAt ?? new Date(0)).toISOString();
   const entries = src.items
     .map((item) => {
-      const link = item.url ?? item.feedSiteUrl;
+      const link = toSafeHttpUrl(item.url) ?? toSafeHttpUrl(item.feedSiteUrl);
       return `  <entry>
     <id>urn:reader:share:${esc(src.userId)}:${esc(item.articleId)}</id>
     <title>${esc(item.title ?? 'Untitled')}</title>
@@ -69,13 +70,16 @@ export function buildShareJsonFeed(src: ShareFeedSource): string {
       home_page_url: pageUrl,
       feed_url: `${pageUrl}/feed.json`,
       authors: [{ name: src.displayName }],
-      items: src.items.map((item) => ({
-        id: item.articleId,
-        ...(item.url ? { url: item.url } : {}),
-        title: item.title ?? 'Untitled',
-        content_text: item.note ?? item.summary ?? '',
-        date_published: item.sharedAt.toISOString(),
-      })),
+      items: src.items.map((item) => {
+        const url = toSafeHttpUrl(item.url);
+        return {
+          id: item.articleId,
+          ...(url ? { url } : {}),
+          title: item.title ?? 'Untitled',
+          content_text: item.note ?? item.summary ?? '',
+          date_published: item.sharedAt.toISOString(),
+        };
+      }),
     },
     null,
     2,

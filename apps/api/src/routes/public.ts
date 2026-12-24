@@ -4,7 +4,14 @@ import { db } from '../db/index.js';
 import { articles, articleStates, feeds, profiles, users } from '../db/schema.js';
 import { buildOpml, type OpmlFeedNode, type OpmlFolderNode } from '../lib/opml.js';
 import { buildUserFeedTree } from '../lib/opml-tree.js';
-import { esc, escMultiline, layout, ownerCard, type OwnerCardSource } from '../lib/public-html.js';
+import {
+  esc,
+  escMultiline,
+  layout,
+  ownerCard,
+  safeHref,
+  type OwnerCardSource,
+} from '../lib/public-html.js';
 import { buildShareAtom, buildShareJsonFeed, type ShareFeedItem } from '../lib/share-feeds.js';
 import { publicBase } from './profile.js';
 
@@ -109,13 +116,13 @@ export async function publicRoutes(app: FastifyInstance): Promise<void> {
     // its #s-<id> anchor on this page. Entries take the feed's author.
     const entries = items
       .map((item) => {
-        const link = item.url ?? item.feedSiteUrl;
+        const link = safeHref(item.url) ?? safeHref(item.feedSiteUrl);
         const title = esc(item.title ?? 'Untitled');
         const anchor = `s-${item.articleId}`;
         return `<article class="h-entry" id="${esc(anchor)}">
 ${item.note ? `  <div class="note e-content">${escMultiline(item.note)}</div>\n` : ''}  <h2 class="p-name">${
           link
-            ? `<a class="u-bookmark-of" href="${esc(link)}" rel="noopener noreferrer">${title}</a>`
+            ? `<a class="u-bookmark-of" href="${link}" rel="noopener noreferrer">${title}</a>`
             : title
         }</h2>
   <p class="meta">${item.feedTitle ? `${esc(item.feedTitle)} · ` : ''}<a class="u-url u-uid" href="${esc(`${pageUrl}#${anchor}`)}"><time class="dt-published" datetime="${item.sharedAt.toISOString()}">${dateFmt.format(item.sharedAt)}</time></a></p>
@@ -159,10 +166,18 @@ ${entries || '<p class="meta">Nothing shared yet.</p>'}
     const rollTitle = blogrollTitle(profile);
 
     // Each feed is an h-card (the IndieWeb blogroll convention, SPEC-026).
-    const feedItem = (feed: OpmlFeedNode): string => `<li class="h-card">
-  ${feed.faviconUrl ? `<img class="u-logo" src="${esc(feed.faviconUrl)}" alt="" width="16" height="16" loading="lazy" referrerpolicy="no-referrer"> ` : ''}<a class="p-name u-url" href="${esc(feed.htmlUrl ?? feed.xmlUrl)}" rel="noopener noreferrer">${esc(feed.title)}</a>
-  <a class="feedlink" href="${esc(feed.xmlUrl)}">feed</a>
+    const feedItem = (feed: OpmlFeedNode): string => {
+      const href = safeHref(feed.htmlUrl) ?? safeHref(feed.xmlUrl);
+      const favicon = safeHref(feed.faviconUrl);
+      const xmlHref = safeHref(feed.xmlUrl);
+      return `<li class="h-card">
+  ${favicon ? `<img class="u-logo" src="${favicon}" alt="" width="16" height="16" loading="lazy" referrerpolicy="no-referrer"> ` : ''}${
+    href
+      ? `<a class="p-name u-url" href="${href}" rel="noopener noreferrer">${esc(feed.title)}</a>`
+      : `<span class="p-name">${esc(feed.title)}</span>`
+  }${xmlHref ? `\n  <a class="feedlink" href="${xmlHref}">feed</a>` : ''}
 </li>`;
+    };
 
     const folderSection = (folder: OpmlFolderNode, level: number): string => {
       const h = level === 0 ? 'h2' : 'h3';

@@ -4,7 +4,7 @@ import { mf2 } from 'microformats-parser';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { buildApp } from '../app.js';
 import { db } from '../db/index.js';
-import { articleStates, profiles } from '../db/schema.js';
+import { articles, articleStates, feeds, profiles } from '../db/schema.js';
 import {
   loginAs,
   resetDb,
@@ -291,6 +291,34 @@ describe('public share pages', () => {
     expect(html).toContain('class="h-entry"');
     expect(html).toContain('rel="alternate" type="application/atom+xml"');
     expect(html).toContain('rel="alternate" type="application/feed+json"');
+  });
+
+  test('omits unsafe feed-derived URLs on the page and feeds', async () => {
+    const { feed, article } = await seedPublicSharer();
+    // Simulate rows stored before URL scheme validation existed.
+    await db
+      .update(articles)
+      .set({ url: 'javascript:alert(1)' })
+      .where(eq(articles.id, article.id));
+    await db
+      .update(feeds)
+      .set({ siteUrl: 'data:text/html,<h1>x</h1>' })
+      .where(eq(feeds.id, feed.id));
+
+    const page = await app.inject({ method: 'GET', url: '/u/sharer' });
+    expect(page.statusCode).toBe(200);
+    expect(page.body).not.toContain('javascript:');
+    expect(page.body).not.toContain('data:text/html');
+    expect(page.body).toContain('&lt;script&gt;alert(1)&lt;/script&gt; post');
+
+    const atom = await app.inject({ method: 'GET', url: '/u/sharer/feed.xml' });
+    expect(atom.statusCode).toBe(200);
+    expect(atom.body).not.toContain('javascript:');
+    expect(atom.body).not.toContain('data:text/html');
+
+    const json = await app.inject({ method: 'GET', url: '/u/sharer/feed.json' });
+    const parsed = JSON.parse(json.body) as { items: { url?: string }[] };
+    expect(parsed.items[0]!.url).toBeUndefined();
   });
 
   test('the Atom and JSON feeds serve the same items', async () => {

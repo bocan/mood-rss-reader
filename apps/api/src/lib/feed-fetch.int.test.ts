@@ -196,3 +196,45 @@ test('a lasting failure (404) gets no early retry', async () => {
   expect(row.lastError).toBe('HTTP 404');
   expect(row.retryAt).toBeNull();
 });
+
+test('keeps feed links padded with newlines and spaces', async () => {
+  const feed = await seedFeed();
+  responses.set(feed.feedUrl, {
+    statusCode: 200,
+    body:
+      '<?xml version="1.0"?><rss version="2.0"><channel><title>Pad</title>' +
+      '<link>\n https://site.example/ \n</link>' +
+      '<item><title>Post</title><guid>g1</guid><link>\n https://site.example/post \n</link></item>' +
+      '</channel></rss>',
+  });
+
+  await fetchAndStoreFeed(feed);
+
+  const row = await reload(feed.id);
+  expect(row.lastError).toBeNull();
+  expect(row.siteUrl).toBe('https://site.example/');
+  const [article] = await db.select().from(articles).where(eq(articles.feedId, feed.id));
+  expect(article).toBeDefined();
+  expect(article!.url).toBe('https://site.example/post');
+});
+
+test('drops unsafe feed metadata and article URLs from a fetched feed', async () => {
+  const feed = await seedFeed();
+  responses.set(feed.feedUrl, {
+    statusCode: 200,
+    body:
+      '<?xml version="1.0"?><rss version="2.0"><channel><title>Evil</title>' +
+      '<link>javascript:alert(1)</link>' +
+      '<item><title>Post</title><guid>g1</guid><link>JaVaScRiPt:alert(2)</link></item>' +
+      '</channel></rss>',
+  });
+
+  await fetchAndStoreFeed(feed);
+
+  const row = await reload(feed.id);
+  expect(row.lastError).toBeNull();
+  expect(row.siteUrl).toBeNull();
+  const [article] = await db.select().from(articles).where(eq(articles.feedId, feed.id));
+  expect(article).toBeDefined();
+  expect(article!.url).toBeNull();
+});

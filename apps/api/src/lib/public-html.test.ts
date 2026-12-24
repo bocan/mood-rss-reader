@@ -6,6 +6,7 @@ import {
   layout,
   linkLabel,
   ownerCard,
+  safeHref,
   type OwnerCardSource,
 } from './public-html.js';
 
@@ -86,6 +87,48 @@ describe('ownerCard', () => {
     }
     expect(html).toContain('&quot;onmouseover=&quot;x');
     expect(html).toContain('&lt;b&gt;Chris&lt;/b&gt;');
+  });
+
+  test('omits unsafe profile URLs but keeps safe links', () => {
+    const html = ownerCard(
+      {
+        displayName: 'Chris',
+        bio: null,
+        websiteUrl: 'javascript:alert(1)',
+        photoUrl: 'data:text/html,<h1>x</h1>',
+        meLinks: ['javascript:alert(1)', 'https://good.example/'],
+      },
+      page,
+      { author: false },
+    );
+    expect(html).not.toContain('javascript:');
+    expect(html).not.toContain('data:text/html');
+    expect(html).toContain('href="https://good.example/"');
+  });
+});
+
+describe('safeHref', () => {
+  test('escapes safe http(s) URLs', () => {
+    expect(safeHref('https://example.com/a?b=1&c=2')).toBe('https://example.com/a?b=1&amp;c=2');
+  });
+
+  test('trims surrounding whitespace on safe URLs', () => {
+    expect(safeHref('\n https://example.com/a?b=1 \n')).toBe('https://example.com/a?b=1');
+  });
+
+  test.each([
+    'javascript:alert(1)',
+    'JaVaScRiPt:alert(1)',
+    'java\tscript:alert(1)',
+    'data:text/html,x',
+    'vbscript:msgbox(1)',
+    '//evil.example/path',
+    ' javascript:alert(1)',
+    '',
+    null,
+    undefined,
+  ])('returns null for %j', (value) => {
+    expect(safeHref(value)).toBeNull();
   });
 });
 
