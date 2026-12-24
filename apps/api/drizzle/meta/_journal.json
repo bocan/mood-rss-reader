@@ -183,6 +183,13 @@
       "when": 1798076240933,
       "tag": "0025_early_clint_barton",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1798103982081,
+      "tag": "0026_reset_websub_subscriptions",
+      "breakpoints": true
     }
   ]
 }
