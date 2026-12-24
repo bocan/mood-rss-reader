@@ -3,6 +3,7 @@
  * Every interpolated value MUST pass through esc(); notes, titles, and feed
  * names are untrusted input.
  */
+import { toSafeHttpUrl } from './safe-url.js';
 
 /** HTML-entity escape for text and attribute contexts (single + double quoted). */
 export function esc(s: string): string {
@@ -10,6 +11,16 @@ export function esc(s: string): string {
     /[&<>"']/g,
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!,
   );
+}
+
+/**
+ * Escape a URL for an href or src attribute, or return null when the value is
+ * not a plain http(s) URL. Callers omit the link or attribute on null. This is
+ * a defense-in-depth check for values read from existing rows (#248).
+ */
+export function safeHref(value: string | null | undefined): string | null {
+  if (!value || !toSafeHttpUrl(value)) return null;
+  return esc(value.trim());
 }
 
 /** Escaped text with newlines rendered as <br>. For share notes. */
@@ -52,23 +63,26 @@ export function ownerCard(
   pageUrl: string,
   { author }: { author: boolean },
 ): string {
+  const photoHref = safeHref(owner.photoUrl);
+  const websiteHref = safeHref(owner.websiteUrl);
+  const meLinks = owner.meLinks
+    .map((link) => {
+      const href = safeHref(link);
+      return href
+        ? `    <li><a rel="me noopener" href="${href}">${esc(linkLabel(link))}</a></li>`
+        : '';
+    })
+    .filter(Boolean);
   const parts = [
-    owner.photoUrl
-      ? `<img class="u-photo" src="${esc(owner.photoUrl)}" alt="" width="48" height="48" loading="lazy" referrerpolicy="no-referrer">`
+    photoHref
+      ? `<img class="u-photo" src="${photoHref}" alt="" width="48" height="48" loading="lazy" referrerpolicy="no-referrer">`
       : '',
     `<a class="p-name u-url u-uid" href="${esc(pageUrl)}">${esc(owner.displayName)}</a>`,
-    owner.websiteUrl
-      ? `<a class="u-url" rel="me noopener" href="${esc(owner.websiteUrl)}">${esc(linkLabel(owner.websiteUrl))}</a>`
+    websiteHref && owner.websiteUrl
+      ? `<a class="u-url" rel="me noopener" href="${websiteHref}">${esc(linkLabel(owner.websiteUrl))}</a>`
       : '',
     owner.bio ? `<p class="p-note">${escMultiline(owner.bio)}</p>` : '',
-    owner.meLinks.length > 0
-      ? `<ul class="me-links">\n${owner.meLinks
-          .map(
-            (link) =>
-              `    <li><a rel="me noopener" href="${esc(link)}">${esc(linkLabel(link))}</a></li>`,
-          )
-          .join('\n')}\n  </ul>`
-      : '',
+    meLinks.length > 0 ? `<ul class="me-links">\n${meLinks.join('\n')}\n  </ul>` : '',
   ].filter(Boolean);
   return `<div class="h-card${author ? ' p-author' : ''} owner">
   ${parts.join('\n  ')}

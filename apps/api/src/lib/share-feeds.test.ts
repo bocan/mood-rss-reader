@@ -94,3 +94,51 @@ describe('buildShareJsonFeed', () => {
     expect(parsed.items[1]!.url).toBeUndefined();
   });
 });
+
+describe('unsafe URL schemes in share feeds', () => {
+  const first = src.items[0]!;
+  const hostile: ShareFeedSource = {
+    ...src,
+    items: [
+      {
+        ...first,
+        url: 'javascript:alert(1)',
+        feedSiteUrl: 'data:text/html,<h1>x</h1>',
+      },
+      {
+        ...first,
+        articleId: 'a3',
+        url: 'vbscript:msgbox(1)',
+        feedSiteUrl: 'JaVaScRiPt:alert(1)',
+      },
+    ],
+  };
+
+  test('Atom omits unsafe alternate links', () => {
+    const xml = buildShareAtom(hostile);
+    expect(xml).not.toContain('javascript:');
+    expect(xml).not.toContain('vbscript:');
+    expect(xml).not.toContain('data:text/html');
+    expect(xml).not.toContain('rel="alternate" href');
+  });
+
+  test('JSON Feed omits unsafe item URLs', () => {
+    const parsed = JSON.parse(buildShareJsonFeed(hostile)) as {
+      items: { id: string; url?: string }[];
+    };
+    expect(parsed.items[0]!.url).toBeUndefined();
+    expect(parsed.items[1]!.url).toBeUndefined();
+    expect(JSON.stringify(parsed)).not.toContain('javascript:');
+    expect(JSON.stringify(parsed)).not.toContain('vbscript:');
+  });
+
+  test('trims whitespace around safe share links', () => {
+    const padded: ShareFeedSource = {
+      ...src,
+      items: [{ ...first, url: '\n https://blog.example/padded \n' }],
+    };
+    expect(buildShareAtom(padded)).toContain('href="https://blog.example/padded"');
+    const parsed = JSON.parse(buildShareJsonFeed(padded)) as { items: { url?: string }[] };
+    expect(parsed.items[0]!.url).toBe('https://blog.example/padded');
+  });
+});

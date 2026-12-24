@@ -387,6 +387,81 @@ describe('feedArticleRows text coercion', () => {
   });
 });
 
+describe('feedArticleRows URL safety', () => {
+  const parseItems = (items: unknown[], link?: string) =>
+    ({ link, items }) as unknown as Parameters<typeof feedArticleRows>[1];
+
+  test.each([
+    'javascript:alert(1)',
+    'JaVaScRiPt:alert(1)',
+    'java\tscript:alert(1)',
+    'data:text/html,<h1>x</h1>',
+    'vbscript:msgbox(1)',
+    'ftp://files.example/post',
+    'https://user:pass@example.com/post',
+  ])('drops unsafe item link %j', (link) => {
+    const rows = feedArticleRows(
+      'feed-1',
+      parseItems([{ id: 'g1', link, title: 't' }], 'https://site.example'),
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.url).toBeNull();
+  });
+
+  test('keeps http and https item links', () => {
+    const rows = feedArticleRows(
+      'feed-1',
+      parseItems([
+        { id: 'g1', link: 'http://site.example/a', title: 'a' },
+        { id: 'g2', link: 'https://site.example/b', title: 'b' },
+      ]),
+    );
+    expect(rows.map((r) => r.url)).toEqual(['http://site.example/a', 'https://site.example/b']);
+  });
+
+  test('trims whitespace around item links', () => {
+    const rows = feedArticleRows(
+      'feed-1',
+      parseItems(
+        [
+          { id: 'g1', link: '\n https://site.example/post \n', title: 'a' },
+          { id: 'g2', link: ' /relative ', title: 'b' },
+        ],
+        'https://site.example',
+      ),
+    );
+    expect(rows.map((r) => r.url)).toEqual([
+      'https://site.example/post',
+      'https://site.example/relative',
+    ]);
+  });
+
+  test('resolves a relative item link against the feed site link', () => {
+    const rows = feedArticleRows(
+      'feed-1',
+      parseItems(
+        [{ id: 'g1', link: '/post/1', title: 't', summary: '<p><a href="next">n</a></p>' }],
+        'https://site.example',
+      ),
+    );
+    expect(rows[0]!.url).toBe('https://site.example/post/1');
+    expect(rows[0]!.contentHtml).toContain('href="https://site.example/post/next"');
+  });
+
+  test('does not use an unsafe site link as the HTML base', () => {
+    const rows = feedArticleRows(
+      'feed-1',
+      parseItems(
+        [{ id: 'g1', link: '/post/1', title: 't', summary: '<p><a href="next">n</a></p>' }],
+        'javascript:alert(1)',
+      ),
+    );
+    expect(rows[0]!.url).toBeNull();
+    expect(rows[0]!.contentHtml).not.toContain('javascript:');
+    expect(rows[0]!.contentHtml).not.toContain('href=');
+  });
+});
+
 describe('normalizeFeedUrl', () => {
   test('strips a trailing slash from a path (the day2cloud duplicate)', () => {
     expect(normalizeFeedUrl('https://feeds.packetpushers.net/day2cloud/')).toBe(
@@ -498,6 +573,17 @@ describe('resolveFavicon', () => {
       'https://site.example/favicon.ico',
     );
     expect(resolveFavicon('https://site.example')).toBe('https://site.example/favicon.ico');
+  });
+
+  test('rejects an unsafe site URL and falls back for an unsafe icon href', () => {
+    expect(resolveFavicon('javascript:alert(1)')).toBeNull();
+    expect(resolveFavicon('data:text/html,<h1>x</h1>')).toBeNull();
+    expect(
+      resolveFavicon('https://site.example', '<link rel="icon" href="javascript:alert(1)">'),
+    ).toBe('https://site.example/favicon.ico');
+    expect(
+      resolveFavicon('https://site.example', '<link rel="icon" href="data:image/png;base64,AAAA">'),
+    ).toBe('https://site.example/favicon.ico');
   });
 });
 
