@@ -11,6 +11,12 @@ x-app-env: &app-env
   APP_ORIGIN: ${APP_ORIGIN:-http://localhost:3000}
   FEED_POLL_INTERVAL_SEC: ${FEED_POLL_INTERVAL_SEC:-60}
   FEED_POLL_CONCURRENCY: ${FEED_POLL_CONCURRENCY:-8}
+  MAX_FEED_BYTES: ${MAX_FEED_BYTES:-16777216}
+  MAX_SUBSCRIPTIONS_PER_USER: ${MAX_SUBSCRIPTIONS_PER_USER:-1000}
+  MAX_FEEDS_PER_USER: ${MAX_FEEDS_PER_USER:-1000}
+  # Optional. No value here on purpose: compose passes it on only when it is set
+  # in .env. An empty string would fail the API's URL check at startup.
+  PUBLIC_URL:
 
 services:
   db:

@@ -1,10 +1,17 @@
 import { Readability } from '@mozilla/readability';
 import { parseHTML } from 'linkedom';
-import { publicRequest } from './http-dispatcher.js';
+import { publicFetchText } from './http-dispatcher.js';
 import { sanitizeArticleHtml } from './sanitize.js';
 import { BROWSER_LIKE_USER_AGENT } from './user-agent.js';
 
-const FETCH_TIMEOUT_MS = 15_000; // matches rss-parser's timeout in poll.ts
+export const READABLE_LIMITS = {
+  htmlBytes: 5 * 1024 * 1024,
+  htmlChars: 512 * 1024,
+} as const;
+
+const FETCH_DEADLINE_MS = 15_000;
+const HEADERS_TIMEOUT_MS = 10_000;
+const BODY_TIMEOUT_MS = 15_000;
 
 // Readability's types reference the DOM `Document`, which the API tsconfig does
 // not load; borrow the exact constructor parameter type instead of naming it.
@@ -56,26 +63,21 @@ export async function extractReadableHtml(url: string): Promise<string | null> {
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
 
   try {
-    const res = await publicRequest(url, {
+    const res = await publicFetchText(url, {
       method: 'GET',
-      headersTimeout: FETCH_TIMEOUT_MS,
-      bodyTimeout: FETCH_TIMEOUT_MS,
+      headersTimeout: HEADERS_TIMEOUT_MS,
+      bodyTimeout: BODY_TIMEOUT_MS,
+      deadlineMs: FETCH_DEADLINE_MS,
+      maxBytes: READABLE_LIMITS.htmlBytes,
       // The browser-like form: some publishers block a bare or library UA.
       headers: { 'user-agent': BROWSER_LIKE_USER_AGENT, accept: 'text/html,application/xhtml+xml' },
     });
 
-    if (res.statusCode >= 400) {
-      await res.body.dump(); // drain to free the socket
-      return null;
-    }
+    if (res.statusCode >= 400) return null;
     const contentType = String(res.headers['content-type'] ?? '');
-    if (!contentType.includes('html')) {
-      await res.body.dump();
-      return null;
-    }
+    if (!contentType.includes('html')) return null;
 
-    const html = await res.body.text();
-    const { document } = parseHTML(html);
+    const { document } = parseHTML(res.body);
     const article = new Readability(document as unknown as ReadabilityDoc).parse();
     if (!article?.content) return null;
 
@@ -83,7 +85,10 @@ export async function extractReadableHtml(url: string): Promise<string | null> {
     // linkedom does not track the document's URL, so Readability cannot
     // absolutize relative links itself; the sanitizer resolves them against
     // `url`, matching SPEC-001's ingestion path.
-    const clean = sanitizeArticleHtml(stripSeparatorNodes(article.content), url);
+    let clean = sanitizeArticleHtml(stripSeparatorNodes(article.content), url);
+    if (clean.length > READABLE_LIMITS.htmlChars) {
+      clean = sanitizeArticleHtml(clean.slice(0, READABLE_LIMITS.htmlChars), url);
+    }
     return clean.trim() ? clean : null;
   } catch {
     // Timeouts, DNS/connection errors, malformed HTML: all "no readable

@@ -4,7 +4,7 @@ import { XMLParser } from 'fast-xml-parser';
 import { db } from '../db/index.js';
 import { feeds } from '../db/schema.js';
 import { env } from '../env.js';
-import { publicRequest } from './http-dispatcher.js';
+import { publicFetchHeaders } from './http-dispatcher.js';
 import { USER_AGENT } from './user-agent.js';
 
 /**
@@ -146,14 +146,14 @@ export function callbackUrl(token: string): string | null {
 }
 
 async function postToHub(hubUrl: string, form: Record<string, string>): Promise<number> {
-  const res = await publicRequest(hubUrl, {
+  const res = await publicFetchHeaders(hubUrl, {
     method: 'POST',
     headersTimeout: 15_000,
     bodyTimeout: 15_000,
+    deadlineMs: 15_000,
     headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': USER_AGENT },
     body: new URLSearchParams(form).toString(),
   });
-  await res.body.dump();
   return res.statusCode;
 }
 

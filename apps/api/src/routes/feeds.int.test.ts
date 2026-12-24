@@ -1,5 +1,6 @@
+import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, beforeEach, expect, test, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 
 interface RespSpec {
   statusCode?: number;
@@ -24,7 +25,14 @@ vi.mock('undici', () => ({
     return {
       statusCode: r.statusCode ?? 200,
       headers: r.headers ?? { 'content-type': 'text/html' },
-      body: { text: async () => r.body ?? '', dump: async () => {} },
+      body: {
+        async *[Symbol.asyncIterator]() {
+          yield Buffer.from(r.body ?? '', 'utf8');
+        },
+        destroy() {},
+        dump: async () => {},
+        text: async () => r.body ?? '',
+      },
     };
   }),
   buildConnector: () => () => {},
@@ -37,7 +45,10 @@ vi.mock('undici', () => ({
 }));
 
 const { buildApp } = await import('../app.js');
-const { loginAs, resetDb, seedUser } = await import('../../test/helpers.js');
+const { db } = await import('../db/index.js');
+const { feeds, subscriptions } = await import('../db/schema.js');
+const { env } = await import('../env.js');
+const { loginAs, resetDb, seedFeed, seedUser } = await import('../../test/helpers.js');
 
 const RSS = (title: string, items = 2) =>
   `<?xml version="1.0"?><rss version="2.0"><channel><title>${title}</title>` +
@@ -59,11 +70,18 @@ beforeAll(async () => {
 afterAll(async () => {
   await app.close();
 });
+const defaultMaxFeeds = env.MAX_FEEDS_PER_USER;
+const defaultMaxSubscriptions = env.MAX_SUBSCRIPTIONS_PER_USER;
+
 beforeEach(async () => {
   await resetDb();
   responses.clear();
   requestMock.count = 0;
   cookie = await loginAs(await seedUser());
+});
+afterEach(() => {
+  env.MAX_FEEDS_PER_USER = defaultMaxFeeds;
+  env.MAX_SUBSCRIPTIONS_PER_USER = defaultMaxSubscriptions;
 });
 
 test('subscribe to a direct feed populates metadata and stores articles', async () => {
@@ -285,4 +303,137 @@ test('unsubscribe removes only the caller subscription', async () => {
   expect(del.statusCode).toBe(204);
   const list = await app.inject({ method: 'GET', url: '/api/feeds', headers: { cookie } });
   expect(list.json().items).toHaveLength(0);
+});
+
+test('blocks a new subscription over the per-user quota before fetching', async () => {
+  env.MAX_SUBSCRIPTIONS_PER_USER = 2;
+  const user = await seedUser();
+  const cookie = await loginAs(user);
+  const feedRows = await db
+    .insert(feeds)
+    .values(Array.from({ length: 2 }, (_, i) => ({ feedUrl: `https://quota-${i}.example/rss` })))
+    .returning({ id: feeds.id });
+  await db.insert(subscriptions).values(feedRows.map((f) => ({ userId: user.id, feedId: f.id })));
+  requestMock.count = 0;
+
+  const res = await app.inject({
+    method: 'POST',
+    url: '/api/feeds',
+    headers: { cookie },
+    payload: { url: 'https://new.example/rss' },
+  });
+  expect(res.statusCode).toBe(400);
+  expect(res.json()).toMatchObject({ error: 'too_many_subscriptions' });
+  expect(requestMock.count).toBe(0);
+});
+
+test('blocks creating a new feed over the per-user feed quota', async () => {
+  env.MAX_FEEDS_PER_USER = 2;
+  const user = await seedUser();
+  const cookie = await loginAs(user);
+  const owned = await db
+    .insert(feeds)
+    .values(
+      Array.from({ length: 2 }, (_, i) => ({
+        feedUrl: `https://owned-${i}.example/rss`,
+        createdByUserId: user.id,
+      })),
+    )
+    .returning({ id: feeds.id });
+  await db.insert(subscriptions).values(owned.map((f) => ({ userId: user.id, feedId: f.id })));
+
+  const feedUrl = 'https://new-owned.example/rss';
+  responses.set(feedUrl, {
+    headers: { 'content-type': 'application/rss+xml' },
+    body: RSS('Blocked'),
+  });
+  const res = await app.inject({
+    method: 'POST',
+    url: '/api/feeds',
+    headers: { cookie },
+    payload: { url: feedUrl },
+  });
+  expect(res.statusCode).toBe(400);
+  expect(res.json()).toMatchObject({ error: 'too_many_feeds' });
+  expect(await db.select().from(feeds).where(eq(feeds.feedUrl, feedUrl))).toHaveLength(0);
+  expect(
+    await db.select().from(subscriptions).where(eq(subscriptions.userId, user.id)),
+  ).toHaveLength(2);
+
+  // An existing feed (created by someone else) does not use the feed quota.
+  const existing = await seedFeed({ feedUrl: 'https://existing-other.example/rss' });
+  const ok = await app.inject({
+    method: 'POST',
+    url: '/api/feeds',
+    headers: { cookie },
+    payload: { url: existing.feedUrl },
+  });
+  expect(ok.statusCode).toBe(201);
+});
+
+const addFeed = (n: number) => {
+  const url = `https://parallel-${n}.example/rss`;
+  responses.set(url, { headers: { 'content-type': 'application/rss+xml' }, body: RSS(`P${n}`) });
+  return app.inject({ method: 'POST', url: '/api/feeds', headers: { cookie }, payload: { url } });
+};
+
+test('unsubscribing gives a feed quota slot back', async () => {
+  env.MAX_FEEDS_PER_USER = 1;
+  const first = await addFeed(1);
+  expect(first.statusCode).toBe(201);
+  expect((await addFeed(2)).json()).toMatchObject({ error: 'too_many_feeds' });
+
+  await app.inject({
+    method: 'DELETE',
+    url: `/api/feeds/${first.json().subscription.id}`,
+    headers: { cookie },
+  });
+  expect((await addFeed(2)).statusCode).toBe(201);
+});
+
+test.each([
+  ['MAX_SUBSCRIPTIONS_PER_USER', 'too_many_subscriptions'],
+  ['MAX_FEEDS_PER_USER', 'too_many_feeds'],
+] as const)('parallel requests cannot go over %s', async (setting, code) => {
+  env[setting] = 2;
+  const results = await Promise.all([1, 2, 3, 4, 5, 6].map(addFeed));
+
+  expect(results.filter((r) => r.statusCode === 201)).toHaveLength(2);
+  const refused = results.filter((r) => r.statusCode !== 201);
+  for (const r of refused) {
+    expect(r.statusCode).toBe(400);
+    expect(r.json()).toEqual({ error: code, message: expect.any(String), statusCode: 400 });
+  }
+  // The refused requests leave no feed behind.
+  expect(await db.select().from(subscriptions)).toHaveLength(2);
+  expect(await db.select().from(feeds)).toHaveLength(2);
+});
+
+test('blocks restoring a subscription over the per-user quota', async () => {
+  env.MAX_SUBSCRIPTIONS_PER_USER = 1;
+  const user = await seedUser();
+  const cookie = await loginAs(user);
+  const followed = await seedFeed({ feedUrl: 'https://followed.example/rss' });
+  await db.insert(subscriptions).values({ userId: user.id, feedId: followed.id });
+  const other = await seedFeed({ feedUrl: 'https://other-restore.example/rss' });
+
+  const res = await app.inject({
+    method: 'POST',
+    url: '/api/feeds/restore',
+    headers: { cookie },
+    payload: {
+      feedId: other.id,
+      folderId: null,
+      title: null,
+      position: 0,
+      viewMode: null,
+      sortOrder: null,
+      articleView: null,
+      hideFromAll: false,
+      inBlogroll: true,
+      attention: 'normal',
+    },
+  });
+  expect(res.statusCode).toBe(400);
+  expect(res.json()).toMatchObject({ error: 'too_many_subscriptions' });
 });

@@ -176,6 +176,13 @@
       "when": 1790643714607,
       "tag": "0024_cultured_nico_minoru",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798076240933,
+      "tag": "0025_early_clint_barton",
+      "breakpoints": true
     }
   ]
 }

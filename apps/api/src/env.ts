@@ -39,6 +39,20 @@ const envSchema = z.object({
     .positive()
     .default(5 * 1024 * 1024),
 
+  // Largest feed document accepted, when a feed is added and when it is polled.
+  // Long-running podcasts with full show notes can be many megabytes. The worker
+  // can hold FEED_POLL_CONCURRENCY documents of this size at the same time.
+  MAX_FEED_BYTES: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(16 * 1024 * 1024),
+
+  // Per-user quotas. Feeds are global and deduplicated, so the feed quota
+  // limits how many followed feeds may be ones this user was first to add.
+  MAX_FEEDS_PER_USER: z.coerce.number().int().positive().default(1000),
+  MAX_SUBSCRIPTIONS_PER_USER: z.coerce.number().int().positive().default(1000),
+
   // Public base URL of this instance (scheme + host, no trailing slash).
   // Used for absolute links on the public share pages/feeds (SPEC-019).
   // When unset, public routes derive it from the incoming request.

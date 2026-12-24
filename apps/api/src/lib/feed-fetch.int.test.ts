@@ -2,7 +2,9 @@ import { eq } from 'drizzle-orm';
 import { beforeEach, expect, test, vi } from 'vitest';
 
 // Keep fetches off the network: each test sets the status the feed URL returns.
-const responses = vi.hoisted(() => new Map<string, { statusCode: number; body?: string }>());
+const responses = vi.hoisted(
+  () => new Map<string, { statusCode: number; headers?: Record<string, string>; body?: string }>(),
+);
 vi.mock('node:dns', () => ({
   lookup: (_hostname: string, options: { all?: boolean }, cb: (...args: unknown[]) => void) => {
     if (options.all) cb(null, [{ address: '93.184.216.34', family: 4 }]);
@@ -14,7 +16,17 @@ vi.mock('undici', () => ({
   request: vi.fn(async (url: string) => {
     const r = responses.get(url);
     if (!r) throw new Error('getaddrinfo EAI_AGAIN example');
-    return { statusCode: r.statusCode, headers: {}, body: { text: async () => r.body ?? '' } };
+    return {
+      statusCode: r.statusCode,
+      headers: r.headers ?? {},
+      body: {
+        async *[Symbol.asyncIterator]() {
+          yield Buffer.from(r.body ?? '', 'utf8');
+        },
+        destroy() {},
+        text: async () => r.body ?? '',
+      },
+    };
   }),
   // Stubs so the module-level composed dispatcher constructs without a network.
   buildConnector: () => () => {},
@@ -26,7 +38,7 @@ vi.mock('undici', () => ({
   interceptors: { redirect: () => ({}) },
 }));
 
-const { fetchAndStoreFeed } = await import('./feed-fetch.js');
+const { FEED_FETCH_LIMITS, fetchAndStoreFeed } = await import('./feed-fetch.js');
 const { db } = await import('../db/index.js');
 const { articles, feeds } = await import('../db/schema.js');
 const { loginAs, resetDb, seedArticle, seedFeed, seedSubscription, seedUser } =
@@ -216,6 +228,69 @@ test('keeps feed links padded with newlines and spaces', async () => {
   const [article] = await db.select().from(articles).where(eq(articles.feedId, feed.id));
   expect(article).toBeDefined();
   expect(article!.url).toBe('https://site.example/post');
+});
+
+test('caps stored items per poll and inserts them in batches', async () => {
+  const feed = await seedFeed();
+  const item = (i: number) =>
+    `<item><title>Item ${i}</title><link>https://site.example/${i}</link><guid>g${i}</guid></item>`;
+  const items = Array.from({ length: FEED_FETCH_LIMITS.items + 250 }, (_, i) => item(i)).join('');
+  responses.set(feed.feedUrl, {
+    statusCode: 200,
+    body:
+      '<?xml version="1.0"?><rss version="2.0"><channel><title>Many</title>' +
+      `<link>https://site.example</link>${items}</channel></rss>`,
+  });
+
+  await fetchAndStoreFeed(feed);
+
+  const rows = await db
+    .select({ id: articles.id })
+    .from(articles)
+    .where(eq(articles.feedId, feed.id));
+  expect(rows).toHaveLength(FEED_FETCH_LIMITS.items);
+});
+
+test('finds the icon of a homepage that is over the size limit', async () => {
+  const feed = await seedFeed();
+  responses.set(feed.feedUrl, {
+    statusCode: 200,
+    body:
+      '<?xml version="1.0"?><rss version="2.0"><channel><title>Big home</title>' +
+      '<link>https://site.example/</link></channel></rss>',
+  });
+  responses.set('https://site.example/', {
+    statusCode: 200,
+    body:
+      '<html><head><link rel="icon" href="/real-icon.png"></head><body>' +
+      'x'.repeat(FEED_FETCH_LIMITS.faviconHtmlBytes),
+  });
+
+  await fetchAndStoreFeed(feed);
+
+  expect((await reload(feed.id)).faviconUrl).toBe('https://site.example/real-icon.png');
+});
+
+test('does not save the ETag when the articles could not be stored', async () => {
+  const feed = await seedFeed();
+  responses.set(feed.feedUrl, {
+    statusCode: 200,
+    headers: { etag: '"v1"' },
+    body:
+      '<?xml version="1.0"?><rss version="2.0"><channel><title>T</title>' +
+      '<link>https://site.example</link><item><title>One</title><guid>g1</guid></item></channel></rss>',
+  });
+  const failure = vi.spyOn(db, 'transaction').mockRejectedValueOnce(new Error('database gone'));
+
+  await fetchAndStoreFeed(feed);
+  failure.mockRestore();
+  const failed = await reload(feed.id);
+  expect(failed.lastError).toBe('database gone');
+  expect(failed.etag).toBeNull(); // so the next poll asks for the full feed
+
+  await fetchAndStoreFeed(failed);
+  expect((await reload(feed.id)).etag).toBe('"v1"');
+  expect(await db.select().from(articles).where(eq(articles.feedId, feed.id))).toHaveLength(1);
 });
 
 test('drops unsafe feed metadata and article URLs from a fetched feed', async () => {

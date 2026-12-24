@@ -21,7 +21,14 @@ vi.mock('undici', () => ({
     return {
       statusCode: r.statusCode ?? 200,
       headers: r.headers ?? { 'content-type': 'text/html' },
-      body: { text: async () => r.body ?? '', dump: async () => {} },
+      body: {
+        async *[Symbol.asyncIterator]() {
+          yield Buffer.from(r.body ?? '', 'utf8');
+        },
+        destroy() {},
+        dump: async () => {},
+        text: async () => r.body ?? '',
+      },
     };
   }),
   buildConnector: () => () => {},
@@ -33,7 +40,8 @@ vi.mock('undici', () => ({
   interceptors: { redirect: () => ({}) },
 }));
 
-const { extractReadableHtml, stripSeparatorNodes } = await import('./readability.js');
+const { READABLE_LIMITS, extractReadableHtml, stripSeparatorNodes } =
+  await import('./readability.js');
 
 const para = (seed: string) =>
   `${seed} This paragraph contains enough real prose, with several full sentences, for the extractor to treat it as genuine article content rather than boilerplate navigation or chrome. `.repeat(
@@ -100,6 +108,15 @@ describe('extractReadableHtml', () => {
     vi.mocked(request).mockClear();
     expect(await extractReadableHtml('http://127.0.0.1:18099/page.html')).toBeNull();
     expect(request).not.toHaveBeenCalled();
+  });
+
+  test('returns null for HTML over the size limit', async () => {
+    const url = 'https://site.example/huge';
+    responses.set(url, {
+      headers: { 'content-type': 'text/html' },
+      body: 'x'.repeat(READABLE_LIMITS.htmlBytes + 1),
+    });
+    expect(await extractReadableHtml(url)).toBeNull();
   });
 });
 

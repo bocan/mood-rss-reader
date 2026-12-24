@@ -171,6 +171,9 @@ export const feeds = pgTable(
   {
     id: uuid().primaryKey().defaultRandom(),
     feedUrl: text().notNull(),
+    // User who first added this feed URL (null for rows from before the column
+    // existed). Backs the per-user feed creation quota.
+    createdByUserId: uuid().references(() => users.id, { onDelete: 'set null' }),
     title: text(),
     siteUrl: text(),
     description: text(),
@@ -207,6 +210,7 @@ export const feeds = pgTable(
     uniqueIndex('feeds_feed_url_key').on(t.feedUrl),
     // The callback routes resolve feeds by token (multiple NULLs are fine).
     uniqueIndex('feeds_websub_callback_token_key').on(t.websubCallbackToken),
+    index('feeds_created_by_user_id_idx').on(t.createdByUserId),
   ],
 );
 
