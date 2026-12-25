@@ -33,7 +33,7 @@
     "fast-xml-parser": "5.12.1",
     "fastify": "5.12.10",
     "linkedom": "0.18.15",
-    "node-html-parser": "9.0.22",
+    "node-html-parser": "9.0.23",
     "postgres": "4.3.0",
     "rss-parser": "3.13.0",
     "sanitize-html": "2.19.0",
