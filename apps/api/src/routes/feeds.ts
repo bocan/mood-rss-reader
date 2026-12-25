@@ -56,6 +56,24 @@ const subscriptionColumns = {
   lastSuccessAt: feeds.lastSuccessAt,
 };
 
+/**
+ * The feed fields a client may see. A list of what to send, not of what to
+ * hide: a feed row also holds server-only values, and a new column must not
+ * reach clients only because nobody thought to remove it here.
+ */
+function clientFeed(feed: typeof feeds.$inferSelect) {
+  return {
+    id: feed.id,
+    feedUrl: feed.feedUrl,
+    title: feed.title,
+    siteUrl: feed.siteUrl,
+    description: feed.description,
+    faviconUrl: feed.faviconUrl,
+    lastFetchedAt: feed.lastFetchedAt,
+    lastError: feed.lastError,
+  };
+}
+
 /** The GET /feeds row shape for one subscription, including its unread count. */
 async function subscriptionRow(subscriptionId: string, userId: string) {
   const [row] = await db
@@ -217,7 +235,7 @@ export async function feedRoutes(app: FastifyInstance): Promise<void> {
     // filter rules have not seen them yet (SPEC-025).
     if (subscription) await applyRulesToNewSubscription(userId, feedId);
 
-    return reply.code(201).send({ subscription, feed: feedRow });
+    return reply.code(201).send({ subscription, feed: clientFeed(feedRow) });
   });
 
   // Move / rename / reorder a subscription. :id is the subscription id.

@@ -110,6 +110,39 @@ test('subscribe to a direct feed populates metadata and stores articles', async 
   expect(list.json().items[0].unreadCount).toBe(3); // three stored articles, all unread
 });
 
+test('subscribing returns only the feed fields a client may see', async () => {
+  // Someone else added this feed, and it has an active WebSub subscription.
+  const owner = await seedUser();
+  const known = await seedFeed({
+    feedUrl: 'https://known.example/rss',
+    createdByUserId: owner.id,
+    websubSecret: 'the-secret',
+    websubCallbackToken: 'the-token',
+    websubState: 'active',
+  });
+
+  const res = await app.inject({
+    method: 'POST',
+    url: '/api/feeds',
+    headers: { cookie },
+    payload: { url: known.feedUrl },
+  });
+  expect(res.statusCode).toBe(201);
+  expect(Object.keys(res.json().feed).sort()).toEqual([
+    'description',
+    'faviconUrl',
+    'feedUrl',
+    'id',
+    'lastError',
+    'lastFetchedAt',
+    'siteUrl',
+    'title',
+  ]);
+  for (const hidden of ['the-secret', 'the-token', owner.id]) {
+    expect(res.body).not.toContain(hidden);
+  }
+});
+
 test('homepage with multiple feeds returns 409 with candidates and writes nothing', async () => {
   const home = 'https://blog.example/';
   responses.set(home, {
