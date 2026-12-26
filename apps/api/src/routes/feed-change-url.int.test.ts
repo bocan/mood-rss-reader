@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import type * as FeedFetch from '../lib/feed-fetch.js';
@@ -13,10 +13,18 @@ vi.mock('../lib/feed-fetch.js', async (importOriginal) => {
 
 const { buildApp } = await import('../app.js');
 const { db } = await import('../db/index.js');
-const { feeds, subscriptions } = await import('../db/schema.js');
+const { articles, articleStates, feeds, subscriptions } = await import('../db/schema.js');
 const { env } = await import('../env.js');
-const { loginAs, resetDb, seedFeed, seedSubscription, seedUser } =
-  await import('../../test/helpers.js');
+const {
+  loginAs,
+  resetDb,
+  seedArticle,
+  seedArticleState,
+  seedFeed,
+  seedProfile,
+  seedSubscription,
+  seedUser,
+} = await import('../../test/helpers.js');
 
 let app: FastifyInstance;
 beforeAll(async () => {
@@ -59,6 +67,83 @@ test('re-points the subscription to a feed at the new URL and drops the orphan',
   const [row] = await db.select().from(subscriptions).where(eq(subscriptions.id, sub.id));
   expect(row!.feedId).not.toBe(oldFeed.id);
   expect(await db.select().from(feeds).where(eq(feeds.id, oldFeed.id))).toHaveLength(0);
+});
+
+test('keeps a starred article when the only subscriber changes the feed URL', async () => {
+  const user = await seedUser();
+  const oldFeed = await seedFeed({ feedUrl: 'https://old.example/feed.xml' });
+  const article = await seedArticle(oldFeed.id, {
+    title: 'Keep me',
+    url: 'https://old.example/post',
+  });
+  const sub = await seedSubscription(user.id, oldFeed.id);
+  await seedArticleState(user.id, article.id, { starred: true });
+  const cookie = await loginAs(user);
+
+  const res = await changeUrl(cookie, sub.id, 'https://new.example/feed.xml');
+  expect(res.statusCode).toBe(200);
+  expect(await db.select().from(feeds).where(eq(feeds.id, oldFeed.id))).toHaveLength(1);
+  expect(await db.select().from(articles).where(eq(articles.id, article.id))).toHaveLength(1);
+  const [state] = await db
+    .select()
+    .from(articleStates)
+    .where(and(eq(articleStates.userId, user.id), eq(articleStates.articleId, article.id)));
+  expect(state?.starred).toBe(true);
+});
+
+test('keeps a shared item on a public page when another user changes the URL', async () => {
+  const alice = await seedUser({ displayName: 'Alice' });
+  await seedProfile(alice.id, { slug: 'alice', visibility: 'public' });
+  const oldFeed = await seedFeed({
+    feedUrl: 'https://shared.example/feed.xml',
+    siteUrl: 'https://old.example',
+  });
+  const article = await seedArticle(oldFeed.id, {
+    title: 'Shared post',
+    url: 'https://old.example/post',
+  });
+  await seedArticleState(alice.id, article.id, {
+    shared: true,
+    sharedAt: new Date('2026-12-01T00:00:00Z'),
+    shareNote: 'Keep this',
+  });
+  // Alice used to subscribe, then unsubscribed.
+  const aliceSub = await seedSubscription(alice.id, oldFeed.id);
+  await db.delete(subscriptions).where(eq(subscriptions.id, aliceSub.id));
+
+  const bob = await seedUser();
+  const bobSub = await seedSubscription(bob.id, oldFeed.id);
+  const cookie = await loginAs(bob);
+
+  const res = await changeUrl(cookie, bobSub.id, 'https://new-shared.example/feed.xml');
+  expect(res.statusCode).toBe(200);
+
+  expect(await db.select().from(feeds).where(eq(feeds.id, oldFeed.id))).toHaveLength(1);
+  expect(await db.select().from(articles).where(eq(articles.id, article.id))).toHaveLength(1);
+  const [state] = await db
+    .select()
+    .from(articleStates)
+    .where(and(eq(articleStates.userId, alice.id), eq(articleStates.articleId, article.id)));
+  expect(state).toMatchObject({ shared: true, shareNote: 'Keep this' });
+
+  const page = await app.inject({ method: 'GET', url: '/u/alice' });
+  expect(page.statusCode).toBe(200);
+  expect(page.body).toContain('Shared post');
+  expect(page.body).toContain('Keep this');
+});
+
+test('still drops the old feed when only read state remains', async () => {
+  const user = await seedUser();
+  const oldFeed = await seedFeed({ feedUrl: 'https://old-read.example/feed.xml' });
+  const article = await seedArticle(oldFeed.id, { title: 'Read post' });
+  const sub = await seedSubscription(user.id, oldFeed.id);
+  await seedArticleState(user.id, article.id, { read: true });
+  const cookie = await loginAs(user);
+
+  const res = await changeUrl(cookie, sub.id, 'https://new-read.example/feed.xml');
+  expect(res.statusCode).toBe(200);
+  expect(await db.select().from(feeds).where(eq(feeds.id, oldFeed.id))).toHaveLength(0);
+  expect(await db.select().from(articles).where(eq(articles.id, article.id))).toHaveLength(0);
 });
 
 test('rejects a new URL that is not a valid feed (422) and cleans up', async () => {

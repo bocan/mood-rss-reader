@@ -11,6 +11,7 @@ import { and, asc, eq, inArray } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { db } from '../db/index.js';
 import { feeds, folders, subscriptions } from '../db/schema.js';
+import { deleteFeedIfUnused } from '../lib/feed-cleanup.js';
 import { discoverFeedCandidates, fetchAndStoreFeed, normalizeFeedUrl } from '../lib/feed-fetch.js';
 import {
   dropNewFeedIfUnused,
@@ -320,7 +321,8 @@ export async function feedRoutes(app: FastifyInstance): Promise<void> {
   // Re-point a subscription at a feed hosted at a new URL (e.g. a feed that
   // moved). Feeds are global/deduplicated, so this finds-or-creates the target
   // feed, validates it by fetching, moves the subscription, and drops the old
-  // feed when it is left with no subscribers. Never mutates a shared feed's URL.
+  // feed only when no subscribers or retained stars/shares remain. Never
+  // mutates a shared feed's URL.
   app.patch<{ Params: { id: string } }>('/feeds/:id/url', auth, async (request, reply) => {
     const { id } = request.params;
     const feedUrl = normalizeFeedUrl(changeFeedUrlSchema.parse(request.body).feedUrl);
@@ -390,13 +392,9 @@ export async function feedRoutes(app: FastifyInstance): Promise<void> {
       throw err;
     }
 
-    // Drop the previous feed if this was its last subscriber.
-    const [stillUsed] = await db
-      .select({ id: subscriptions.id })
-      .from(subscriptions)
-      .where(eq(subscriptions.feedId, oldFeedId))
-      .limit(1);
-    if (!stillUsed) await db.delete(feeds).where(eq(feeds.id, oldFeedId));
+    // Drop the previous feed only when it has no subscribers and no retained
+    // stars or shares. Saved articles must survive a URL change.
+    await deleteFeedIfUnused(oldFeedId);
 
     return (await subscriptionRow(id, userId))!;
   });
