@@ -26,6 +26,7 @@ import { checkEmbeddable } from '../lib/embeddable.js';
 import { folderScopeIds, resolveSubscribedFeedIds } from '../lib/feed-scope.js';
 import { ensureReadableSnapshot } from '../lib/readable-snapshot.js';
 import { pastFirehoseExpiry } from '../lib/unread-counts.js';
+import { appOrigin } from './profile.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -375,14 +376,14 @@ export async function articleRoutes(app: FastifyInstance): Promise<void> {
 
   // For the Web view: may the article's own page show in a frame here? Many
   // sites forbid it with a response header, and the browser then shows an
-  // empty frame with no reason. The origin is the one the reader is on (the
-  // proxy's Host and scheme, trustProxy), which is what the site's rule tests.
+  // empty frame with no reason. The origin comes from APP_ORIGIN, never from
+  // request Host or forwarding headers.
   app.get('/articles/:id/embeddable', auth, async (request, reply) => {
     const { id } = request.params as { id: string };
     const detail = await loadArticleDetail(request.user!.id, id);
     if (!detail) return reply.code(404).send(notFound);
     if (!detail.url) return { embeddable: false, reason: null } satisfies ArticleEmbeddable;
-    return checkEmbeddable(detail.url, `${request.protocol}://${request.host}`);
+    return checkEmbeddable(detail.url, appOrigin());
   });
 
   // Bulk mark-as-read across a feed, a folder's feeds, a tier, or All items, optionally

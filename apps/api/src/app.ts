@@ -25,6 +25,10 @@ function resolveWebDist(): string | null {
 }
 
 export async function buildApp(): Promise<FastifyInstance> {
+  const trustedProxies =
+    env.TRUSTED_PROXIES?.split(',')
+      .map((entry) => entry.trim())
+      .filter(Boolean) ?? [];
   const app = Fastify({
     logger: isTest
       ? false
@@ -37,7 +41,7 @@ export async function buildApp(): Promise<FastifyInstance> {
                 options: { translateTime: 'HH:MM:ss', ignore: 'pid,hostname' },
               },
         },
-    trustProxy: true,
+    trustProxy: trustedProxies.length > 0 ? trustedProxies : false,
   });
 
   await app.register(helmet, {

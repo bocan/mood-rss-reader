@@ -8,16 +8,24 @@ import {
   type ShareVisibility,
 } from '@rss/shared';
 import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance } from 'fastify';
 import { db } from '../db/index.js';
 import { articles, articleStates, feeds, profiles, subscriptions, users } from '../db/schema.js';
 import { env } from '../env.js';
 import { decodeCursor, encodeCursor } from '../lib/cursor.js';
 
-/** Absolute base URL for public links: PUBLIC_URL, else the request origin. */
-export function publicBase(request: FastifyRequest): string {
-  if (env.PUBLIC_URL) return env.PUBLIC_URL.replace(/\/+$/, '');
-  return `${request.protocol}://${request.host}`;
+/**
+ * Absolute base URL for public links: PUBLIC_URL when set, else APP_ORIGIN.
+ * Never uses request Host or X-Forwarded-* headers, so a forged host cannot
+ * poison generated pages or feeds.
+ */
+export function publicBase(): string {
+  return (env.PUBLIC_URL ?? env.APP_ORIGIN).replace(/\/+$/, '');
+}
+
+/** Browser origin of the SPA, used for frame-ancestors comparisons. */
+export function appOrigin(): string {
+  return new URL(env.APP_ORIGIN).origin;
 }
 
 /** A plausible, SLUG_RE-conformant handle derived from the username. */
@@ -70,7 +78,7 @@ export async function profileRoutes(app: FastifyInstance): Promise<void> {
       .from(profiles)
       .where(eq(profiles.userId, request.user!.id))
       .limit(1);
-    if (row) return toDto(row, publicBase(request));
+    if (row) return toDto(row, publicBase());
     return {
       slug: slugSuggestion(request.user!.username),
       title: null,
@@ -134,7 +142,7 @@ export async function profileRoutes(app: FastifyInstance): Promise<void> {
     }
 
     const [row] = await db.select().from(profiles).where(eq(profiles.userId, userId)).limit(1);
-    return toDto(row!, publicBase(request));
+    return toDto(row!, publicBase());
   });
 
   // Recent shares from other users of this instance whose profile visibility

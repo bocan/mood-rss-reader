@@ -108,7 +108,7 @@ export async function publicRoutes(app: FastifyInstance): Promise<void> {
     const profile = await loadPublicProfile(request.params.slug);
     if (!profile) return reply.code(404).send(notFound);
     const items = await loadSharedItems(profile.userId);
-    const base = publicBase(request);
+    const base = publicBase();
     const pageUrl = `${base}/u/${profile.slug}`;
 
     // Each share is a bookmark with a comment (SPEC-026): the article is
@@ -161,7 +161,7 @@ ${entries || '<p class="meta">Nothing shared yet.</p>'}
     const profile = await loadBlogrollProfile(request.params.slug);
     if (!profile) return reply.code(404).send(notFound);
     const tree = await buildUserFeedTree(profile.userId, { blogrollOnly: true });
-    const base = publicBase(request);
+    const base = publicBase();
     const pageUrl = `${base}/u/${profile.slug}`;
     const rollTitle = blogrollTitle(profile);
 
@@ -227,7 +227,7 @@ ${tree.folders.length === 0 && tree.feeds.length === 0 ? '<p>Nothing here yet.</
       .type('application/atom+xml; charset=utf-8')
       .send(
         buildShareAtom({
-          base: publicBase(request),
+          base: publicBase(),
           slug: profile.slug,
           userId: profile.userId,
           displayName: profile.displayName,
@@ -245,7 +245,7 @@ ${tree.folders.length === 0 && tree.feeds.length === 0 ? '<p>Nothing here yet.</
       .type('application/feed+json; charset=utf-8')
       .send(
         buildShareJsonFeed({
-          base: publicBase(request),
+          base: publicBase(),
           slug: profile.slug,
           userId: profile.userId,
           displayName: profile.displayName,

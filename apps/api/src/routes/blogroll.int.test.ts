@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest'
 import { buildApp } from '../app.js';
 import { db } from '../db/index.js';
 import { feeds } from '../db/schema.js';
+import { env } from '../env.js';
 import {
   loginAs,
   resetDb,
@@ -107,6 +108,31 @@ describe('public blogroll', () => {
     expect(feedNames).toEqual(expect.arrayContaining(['<script>Evil</script> Blog', 'Root Feed']));
     const root = cards.find((c) => c.properties.name?.[0] === 'Root Feed');
     expect(root?.properties.url).toEqual(['https://root.example']);
+  });
+
+  test('blogroll links ignore forged Host headers and use the configured origin', async () => {
+    await seedBlogroller();
+    const oldPublicUrl = env.PUBLIC_URL;
+    const oldAppOrigin = env.APP_ORIGIN;
+    try {
+      env.PUBLIC_URL = undefined;
+      env.APP_ORIGIN = 'https://app.example';
+      const res = await app.inject({
+        method: 'GET',
+        url: '/u/roller/blogroll',
+        headers: {
+          host: 'forged.example',
+          'x-forwarded-host': 'forged.example',
+          'x-forwarded-proto': 'https',
+        },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.body).toContain('https://app.example/u/roller');
+      expect(res.body).not.toContain('forged.example');
+    } finally {
+      env.PUBLIC_URL = oldPublicUrl;
+      env.APP_ORIGIN = oldAppOrigin;
+    }
   });
 
   test('omits unsafe feed URLs and favicons from the public page', async () => {
