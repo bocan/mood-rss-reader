@@ -10,7 +10,7 @@ import {
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { db } from '../db/index.js';
-import { feeds, folders, subscriptions } from '../db/schema.js';
+import { feeds, filterRules, folders, savedSearches, subscriptions } from '../db/schema.js';
 import { deleteFeedIfUnused } from '../lib/feed-cleanup.js';
 import { discoverFeedCandidates, fetchAndStoreFeed, normalizeFeedUrl } from '../lib/feed-fetch.js';
 import {
@@ -384,9 +384,19 @@ export async function feedRoutes(app: FastifyInstance): Promise<void> {
 
     const oldFeedId = sub.feedId;
     try {
-      await withUserQuota(userId, (tx) =>
-        tx.update(subscriptions).set({ feedId: target!.id }).where(eq(subscriptions.id, id)),
-      );
+      await withUserQuota(userId, async (tx) => {
+        await tx.update(subscriptions).set({ feedId: target!.id }).where(eq(subscriptions.id, id));
+        // Keep the caller's scoped rules and saved searches attached to the
+        // feed they still follow, not to the old feed row.
+        await tx
+          .update(filterRules)
+          .set({ feedId: target!.id })
+          .where(and(eq(filterRules.userId, userId), eq(filterRules.feedId, oldFeedId)));
+        await tx
+          .update(savedSearches)
+          .set({ feedId: target!.id })
+          .where(and(eq(savedSearches.userId, userId), eq(savedSearches.feedId, oldFeedId)));
+      });
     } catch (err) {
       if (newFeedId) await dropNewFeedIfUnused(newFeedId);
       throw err;

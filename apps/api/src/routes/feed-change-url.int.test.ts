@@ -13,7 +13,8 @@ vi.mock('../lib/feed-fetch.js', async (importOriginal) => {
 
 const { buildApp } = await import('../app.js');
 const { db } = await import('../db/index.js');
-const { articles, articleStates, feeds, subscriptions } = await import('../db/schema.js');
+const { articles, articleStates, feeds, filterRules, savedSearches, subscriptions } =
+  await import('../db/schema.js');
 const { env } = await import('../env.js');
 const {
   loginAs,
@@ -130,6 +131,75 @@ test('keeps a shared item on a public page when another user changes the URL', a
   expect(page.statusCode).toBe(200);
   expect(page.body).toContain('Shared post');
   expect(page.body).toContain('Keep this');
+});
+
+test("moves the caller's rules and saved searches to the new feed", async () => {
+  const user = await seedUser();
+  const oldFeed = await seedFeed({ feedUrl: 'https://old-rules.example/feed.xml' });
+  const sub = await seedSubscription(user.id, oldFeed.id);
+  const [rule] = await db
+    .insert(filterRules)
+    .values({
+      userId: user.id,
+      feedId: oldFeed.id,
+      field: 'title',
+      phrase: 'sponsored',
+      action: 'markRead',
+    })
+    .returning();
+  const [search] = await db
+    .insert(savedSearches)
+    .values({ userId: user.id, feedId: oldFeed.id, name: 'Local', q: 'tag:local' })
+    .returning();
+  const cookie = await loginAs(user);
+
+  const res = await changeUrl(cookie, sub.id, 'https://new-rules.example/feed.xml');
+  expect(res.statusCode).toBe(200);
+  const newFeedId = res.json().feedId as string;
+
+  const [movedRule] = await db.select().from(filterRules).where(eq(filterRules.id, rule!.id));
+  const [movedSearch] = await db
+    .select()
+    .from(savedSearches)
+    .where(eq(savedSearches.id, search!.id));
+  expect(movedRule?.feedId).toBe(newFeedId);
+  expect(movedSearch?.feedId).toBe(newFeedId);
+  expect(await db.select().from(feeds).where(eq(feeds.id, oldFeed.id))).toHaveLength(0);
+});
+
+test("keeps another user's rules and saved searches when the last subscriber changes URL", async () => {
+  const alice = await seedUser();
+  const oldFeed = await seedFeed({ feedUrl: 'https://kept-rules.example/feed.xml' });
+  await db.insert(filterRules).values({
+    userId: alice.id,
+    feedId: oldFeed.id,
+    field: 'title',
+    phrase: 'sponsored',
+    action: 'markRead',
+  });
+  await db.insert(savedSearches).values({
+    userId: alice.id,
+    feedId: oldFeed.id,
+    name: 'Kept',
+    q: 'tag:kept',
+  });
+  // Alice used to subscribe, then unsubscribed.
+  const aliceSub = await seedSubscription(alice.id, oldFeed.id);
+  await db.delete(subscriptions).where(eq(subscriptions.id, aliceSub.id));
+
+  const bob = await seedUser();
+  const bobSub = await seedSubscription(bob.id, oldFeed.id);
+  const cookie = await loginAs(bob);
+
+  const res = await changeUrl(cookie, bobSub.id, 'https://new-kept.example/feed.xml');
+  expect(res.statusCode).toBe(200);
+  expect(await db.select().from(feeds).where(eq(feeds.id, oldFeed.id))).toHaveLength(1);
+  const rules = await db.select().from(filterRules).where(eq(filterRules.userId, alice.id));
+  const searches = await db.select().from(savedSearches).where(eq(savedSearches.userId, alice.id));
+  expect(rules).toHaveLength(1);
+  expect(rules[0]!.feedId).toBe(oldFeed.id);
+  expect(searches).toHaveLength(1);
+  expect(searches[0]!.feedId).toBe(oldFeed.id);
 });
 
 test('still drops the old feed when only read state remains', async () => {

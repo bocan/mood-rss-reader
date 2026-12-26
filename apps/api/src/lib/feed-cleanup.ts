@@ -1,12 +1,20 @@
 import { and, eq, or, sql } from 'drizzle-orm';
 import { db } from '../db/index.js';
-import { articles, articleStates, feeds, subscriptions } from '../db/schema.js';
+import {
+  articles,
+  articleStates,
+  feeds,
+  filterRules,
+  savedSearches,
+  subscriptions,
+} from '../db/schema.js';
 
 /**
- * Delete a feed after its last subscriber leaves, but only when nobody has
- * starred or shared any of its articles. Stars and shares are kept archives
- * that outlive an unsubscribe, so deleting their feed would cascade and erase
- * another user's saved data (or the same user's archive after a URL change).
+ * Delete a feed after its last subscriber leaves, but only when nothing still
+ * refers to it: no subscriber, no starred or shared article, and no rule or
+ * saved search from any user. Those rows cascade from the feed, so deleting it
+ * would erase another user's data (or the same user's archive after a URL
+ * change).
  *
  * Locks the feed row and its articles so a concurrent subscribe, star or share
  * cannot slip in between the checks and the delete. The article state route
@@ -46,6 +54,20 @@ export async function deleteFeedIfUnused(feedId: string): Promise<boolean> {
       )
       .limit(1);
     if (retained) return false;
+
+    const [rule] = await tx
+      .select({ id: filterRules.id })
+      .from(filterRules)
+      .where(eq(filterRules.feedId, feedId))
+      .limit(1);
+    if (rule) return false;
+
+    const [search] = await tx
+      .select({ id: savedSearches.id })
+      .from(savedSearches)
+      .where(eq(savedSearches.feedId, feedId))
+      .limit(1);
+    if (search) return false;
 
     const deleted = await tx.delete(feeds).where(eq(feeds.id, feedId)).returning({ id: feeds.id });
     return deleted.length > 0;
