@@ -33,7 +33,9 @@ minimumReleaseAgeExclude:
   - esbuild@0.24.3 || 0.28.1
   - brace-expansion@5.0.8
   - '@isaacs/nonrecursive-glob-match@1.1.13'
-  - minimatch@11.0.26
+  - minimatch@11.0.26 || 11.0.27
+  - glob@15.0.15
+  - path-scurry@4.1.6
 
 overrides:
   brace-expansion@<=5.0.7: ^5.0.8
@@ -52,8 +54,9 @@ overrides:
   domutils@<4.1.0: ^4.1.2
   # Dev-only microformats-parser test path.
   parse5@<8.1.1: ^8.1.1
-  # @fastify/static's static-file path glob and its matcher.
-  glob@>=14.0.0 <14.0.6: ^15.0.0
-  minimatch@>=11.0.0 <11.0.8: ^11.0.26
-  # Fastify plugin version checks.
+  # @fastify/static and workbox-build tooling glob and its matcher.
+  glob@>=9.0.0 <14.0.6: ^15.0.15
+  minimatch@>=7.0.0 <11.0.8: ^11.0.26
+  # Fastify plugin version checks and the dev build toolchain.
+  semver@>=6.0.0 <6.3.2: ^6.3.2
   semver@>=7.0.0 <7.8.6: ^7.8.6
