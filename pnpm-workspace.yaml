@@ -50,6 +50,8 @@ overrides:
   '@tailwindcss/typography>postcss-selector-parser': ^7.0.0
   # HTML parsing and sanitization dependencies (untrusted feed/article HTML).
   domutils@<4.1.0: ^4.1.2
+  # Dev-only microformats-parser test path.
+  parse5@<8.1.1: ^8.1.1
   # @fastify/static's static-file path glob and its matcher.
   glob@>=14.0.0 <14.0.6: ^15.0.0
   minimatch@>=11.0.0 <11.0.8: ^11.0.26
