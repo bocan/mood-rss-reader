@@ -494,40 +494,55 @@ export async function articleRoutes(app: FastifyInstance): Promise<void> {
     // expired firehose item must not turn it unread (see pastFirehoseExpiry).
     const read = input.read ?? access.expired;
 
-    await db
-      .insert(articleStates)
-      .values({
-        userId,
-        articleId: id,
-        read,
-        starred: input.starred ?? false,
-        shared: input.shared ?? false,
-        readAt: read ? now : null,
-        starredAt: input.starred ? now : null,
-        sharedAt: input.shared ? now : null,
-        shareNote: input.shareNote ?? null,
-      })
-      .onConflictDoUpdate({
-        target: [articleStates.userId, articleStates.articleId],
-        set: {
-          ...(input.read !== undefined
-            ? { read: input.read, readAt: input.read ? now : null }
-            : {}),
-          ...(input.starred !== undefined
-            ? { starred: input.starred, starredAt: input.starred ? now : null }
-            : {}),
-          // Un-sharing clears the note so a re-share starts clean; an explicit
-          // shareNote in the same request still wins (spread order below).
-          ...(input.shared !== undefined
-            ? {
-                shared: input.shared,
-                sharedAt: input.shared ? now : null,
-                ...(input.shared ? {} : { shareNote: null }),
-              }
-            : {}),
-          ...(input.shareNote !== undefined ? { shareNote: input.shareNote } : {}),
-        },
-      });
+    const wrote = await db.transaction(async (tx) => {
+      // Lock the article row while writing its state. Feed cleanup locks a
+      // feed's articles before checking for retained stars/shares, so a
+      // concurrent state write is either seen by that check or fails because
+      // the article is gone.
+      const [locked] = await tx
+        .select({ id: articles.id })
+        .from(articles)
+        .where(eq(articles.id, id))
+        .for('key share');
+      if (!locked) return false;
+
+      await tx
+        .insert(articleStates)
+        .values({
+          userId,
+          articleId: id,
+          read,
+          starred: input.starred ?? false,
+          shared: input.shared ?? false,
+          readAt: read ? now : null,
+          starredAt: input.starred ? now : null,
+          sharedAt: input.shared ? now : null,
+          shareNote: input.shareNote ?? null,
+        })
+        .onConflictDoUpdate({
+          target: [articleStates.userId, articleStates.articleId],
+          set: {
+            ...(input.read !== undefined
+              ? { read: input.read, readAt: input.read ? now : null }
+              : {}),
+            ...(input.starred !== undefined
+              ? { starred: input.starred, starredAt: input.starred ? now : null }
+              : {}),
+            // Un-sharing clears the note so a re-share starts clean; an explicit
+            // shareNote in the same request still wins (spread order below).
+            ...(input.shared !== undefined
+              ? {
+                  shared: input.shared,
+                  sharedAt: input.shared ? now : null,
+                  ...(input.shared ? {} : { shareNote: null }),
+                }
+              : {}),
+            ...(input.shareNote !== undefined ? { shareNote: input.shareNote } : {}),
+          },
+        });
+      return true;
+    });
+    if (!wrote) return reply.code(404).send(notFound);
 
     // SPEC-024: a star or a share means "keep this". Take the readable copy
     // now, while the page is alive. The reply does not wait (extraction can

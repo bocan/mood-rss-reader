@@ -10,7 +10,8 @@ import {
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { db } from '../db/index.js';
-import { feeds, folders, subscriptions } from '../db/schema.js';
+import { feeds, filterRules, folders, savedSearches, subscriptions } from '../db/schema.js';
+import { deleteFeedIfUnused } from '../lib/feed-cleanup.js';
 import { discoverFeedCandidates, fetchAndStoreFeed, normalizeFeedUrl } from '../lib/feed-fetch.js';
 import {
   dropNewFeedIfUnused,
@@ -320,7 +321,8 @@ export async function feedRoutes(app: FastifyInstance): Promise<void> {
   // Re-point a subscription at a feed hosted at a new URL (e.g. a feed that
   // moved). Feeds are global/deduplicated, so this finds-or-creates the target
   // feed, validates it by fetching, moves the subscription, and drops the old
-  // feed when it is left with no subscribers. Never mutates a shared feed's URL.
+  // feed only when no subscribers or retained stars/shares remain. Never
+  // mutates a shared feed's URL.
   app.patch<{ Params: { id: string } }>('/feeds/:id/url', auth, async (request, reply) => {
     const { id } = request.params;
     const feedUrl = normalizeFeedUrl(changeFeedUrlSchema.parse(request.body).feedUrl);
@@ -382,21 +384,27 @@ export async function feedRoutes(app: FastifyInstance): Promise<void> {
 
     const oldFeedId = sub.feedId;
     try {
-      await withUserQuota(userId, (tx) =>
-        tx.update(subscriptions).set({ feedId: target!.id }).where(eq(subscriptions.id, id)),
-      );
+      await withUserQuota(userId, async (tx) => {
+        await tx.update(subscriptions).set({ feedId: target!.id }).where(eq(subscriptions.id, id));
+        // Keep the caller's scoped rules and saved searches attached to the
+        // feed they still follow, not to the old feed row.
+        await tx
+          .update(filterRules)
+          .set({ feedId: target!.id })
+          .where(and(eq(filterRules.userId, userId), eq(filterRules.feedId, oldFeedId)));
+        await tx
+          .update(savedSearches)
+          .set({ feedId: target!.id })
+          .where(and(eq(savedSearches.userId, userId), eq(savedSearches.feedId, oldFeedId)));
+      });
     } catch (err) {
       if (newFeedId) await dropNewFeedIfUnused(newFeedId);
       throw err;
     }
 
-    // Drop the previous feed if this was its last subscriber.
-    const [stillUsed] = await db
-      .select({ id: subscriptions.id })
-      .from(subscriptions)
-      .where(eq(subscriptions.feedId, oldFeedId))
-      .limit(1);
-    if (!stillUsed) await db.delete(feeds).where(eq(feeds.id, oldFeedId));
+    // Drop the previous feed only when it has no subscribers and no retained
+    // stars or shares. Saved articles must survive a URL change.
+    await deleteFeedIfUnused(oldFeedId);
 
     return (await subscriptionRow(id, userId))!;
   });
