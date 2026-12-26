@@ -6,7 +6,7 @@ import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
-import Fastify, { type FastifyError, type FastifyInstance } from 'fastify';
+import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply } from 'fastify';
 import { ZodError, z } from 'zod';
 import { env, isProd, isTest } from './env.js';
 import { registerAuth } from './plugins/auth.js';
@@ -14,6 +14,29 @@ import { registerRoutes } from './routes/index.js';
 import { publicRoutes } from './routes/public.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
+
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+function headerValue(value: string | string[] | undefined): string | undefined {
+  return Array.isArray(value) ? value[0] : value;
+}
+
+function headerOrigin(value: string | undefined): string | null {
+  if (!value) return null;
+  try {
+    return new URL(value).origin;
+  } catch {
+    return null;
+  }
+}
+
+function forbiddenOrigin(reply: FastifyReply): FastifyReply {
+  return reply.code(403).send({
+    error: 'Forbidden',
+    message: 'Invalid request origin',
+    statusCode: 403,
+  });
+}
 
 // The SPA uses same-origin scripts and API calls, inline style props, external
 // feed images, podcast media, and the article Web view in an iframe. Inline
@@ -77,6 +100,32 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(rateLimit, {
     max: 300,
     timeWindow: '1 minute',
+  });
+
+  // Explicit CSRF check for state-changing API requests. A browser Origin,
+  // when sent, must match APP_ORIGIN; fall back to Referer and Fetch Metadata
+  // when Origin is absent. WebSub callback POSTs are exempt: hubs do not send
+  // the app origin.
+  app.addHook('onRequest', async (request, reply) => {
+    if (SAFE_METHODS.has(request.method)) return;
+    if (!request.url.startsWith('/api/')) return;
+    if (request.url.startsWith('/api/websub/callback/')) return;
+
+    const expectedOrigin = new URL(env.APP_ORIGIN).origin;
+    const origin = headerValue(request.headers.origin);
+    if (origin !== undefined) {
+      if (origin !== expectedOrigin) return forbiddenOrigin(reply);
+      return;
+    }
+    const refererOrigin = headerOrigin(headerValue(request.headers.referer));
+    if (refererOrigin !== null) {
+      if (refererOrigin !== expectedOrigin) return forbiddenOrigin(reply);
+      return;
+    }
+    const site = headerValue(request.headers['sec-fetch-site']);
+    if (site !== undefined && site !== 'same-origin' && site !== 'none') {
+      return forbiddenOrigin(reply);
+    }
   });
 
   registerAuth(app);

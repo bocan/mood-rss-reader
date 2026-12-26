@@ -93,62 +93,83 @@ test('malformed id returns 404, not 500', async () => {
   expect(res.statusCode).toBe(404);
 });
 
-test('readable extracts once, caches, and refresh re-extracts', async () => {
+test('POST readable extracts once, caches, and refresh re-extracts', async () => {
   const { article, cookie } = await subscribedArticle();
   extractMock.mockResolvedValue('<p>clean</p>');
+  const post = (payload: Record<string, unknown> = {}) =>
+    app.inject({
+      method: 'POST',
+      url: `/api/articles/${article.id}/readable`,
+      headers: { cookie },
+      payload,
+    });
 
-  const first = await app.inject({
-    method: 'GET',
-    url: `/api/articles/${article.id}/readable`,
-    headers: { cookie },
-  });
+  const first = await post();
   expect(first.statusCode).toBe(200);
   expect(first.json().readableHtml).toBe('<p>clean</p>');
   expect(extractMock).toHaveBeenCalledTimes(1);
 
-  await app.inject({
+  const saved = await app.inject({
     method: 'GET',
     url: `/api/articles/${article.id}/readable`,
     headers: { cookie },
   });
+  expect(saved.json().readableHtml).toBe('<p>clean</p>');
+  expect(extractMock).toHaveBeenCalledTimes(1); // GET reads the cache only
+
+  await post();
   expect(extractMock).toHaveBeenCalledTimes(1); // cache hit, no re-extract
 
-  await app.inject({
+  await post({ refresh: true });
+  expect(extractMock).toHaveBeenCalledTimes(2); // refresh forces it
+});
+
+test('GET readable does not fetch or write even with refresh in the query', async () => {
+  const { article, cookie } = await subscribedArticle();
+  extractMock.mockResolvedValue('<p>should not run</p>');
+
+  const res = await app.inject({
     method: 'GET',
     url: `/api/articles/${article.id}/readable?refresh=true`,
     headers: { cookie },
   });
-  expect(extractMock).toHaveBeenCalledTimes(2); // refresh forces it
+  expect(res.statusCode).toBe(200);
+  expect(res.json().readableHtml).toBeNull();
+  expect(res.json().readableFetchedAt).toBeNull();
+  expect(extractMock).not.toHaveBeenCalled();
+  expect((await snapshotOf(article.id)).readableFetchedAt).toBeNull();
 });
 
 test('failed extraction is a 200 with null html and stops retrying', async () => {
   const { article, cookie } = await subscribedArticle();
   extractMock.mockResolvedValue(null);
+  const post = () =>
+    app.inject({
+      method: 'POST',
+      url: `/api/articles/${article.id}/readable`,
+      headers: { cookie },
+      payload: {},
+    });
 
-  const res = await app.inject({
-    method: 'GET',
-    url: `/api/articles/${article.id}/readable`,
-    headers: { cookie },
-  });
+  const res = await post();
   expect(res.statusCode).toBe(200);
   expect(res.json().readableHtml).toBeNull();
   expect(res.json().readableFetchedAt).toBeTruthy();
 
-  await app.inject({
-    method: 'GET',
-    url: `/api/articles/${article.id}/readable`,
-    headers: { cookie },
-  });
+  await post();
   expect(extractMock).toHaveBeenCalledTimes(1); // failed attempt is cached; no auto-retry
 });
 
 test('readable with a null url stamps the attempt (200) without extracting', async () => {
   const { article, cookie } = await subscribedArticle({ url: null });
-  const res = await app.inject({
-    method: 'GET',
-    url: `/api/articles/${article.id}/readable`,
-    headers: { cookie },
-  });
+  const post = () =>
+    app.inject({
+      method: 'POST',
+      url: `/api/articles/${article.id}/readable`,
+      headers: { cookie },
+      payload: {},
+    });
+  const res = await post();
   // Degrades gracefully: no extraction, but the attempt is stamped and cached so
   // the Simplified view shows the "could not extract" fallback instead of hanging.
   expect(res.statusCode).toBe(200);
@@ -158,11 +179,7 @@ test('readable with a null url stamps the attempt (200) without extracting', asy
 
   // Cached: a second call does not re-attempt.
   extractMock.mockClear();
-  const again = await app.inject({
-    method: 'GET',
-    url: `/api/articles/${article.id}/readable`,
-    headers: { cookie },
-  });
+  const again = await post();
   expect(again.statusCode).toBe(200);
   expect(extractMock).not.toHaveBeenCalled();
 });
@@ -258,29 +275,31 @@ test('PATCH state still works on a starred article after an unsubscribe (#16)', 
   expect((await patchState(article.id, cookie, { starred: false })).statusCode).toBe(204);
 });
 
-test('readable ?refresh=true on a dead page keeps the stored copy', async () => {
+test('readable refresh on a dead page keeps the stored copy', async () => {
   const { article, cookie } = await subscribedArticle({
     readableHtml: '<p>taken while alive</p>',
     readableFetchedAt: new Date('2026-01-01T00:00:00Z'),
   });
   extractMock.mockResolvedValue(null);
   const res = await app.inject({
-    method: 'GET',
-    url: `/api/articles/${article.id}/readable?refresh=true`,
+    method: 'POST',
+    url: `/api/articles/${article.id}/readable`,
     headers: { cookie },
+    payload: { refresh: true },
   });
   expect(res.json().readableHtml).toBe('<p>taken while alive</p>');
   expect(extractMock).toHaveBeenCalledTimes(1);
 });
 
-test('readable enforces subscription scope (404, no extract)', async () => {
+test('readable POST enforces subscription scope (404, no extract)', async () => {
   const { cookie } = await subscribedArticle();
   const otherFeed = await seedFeed();
   const otherArticle = await seedArticle(otherFeed.id, { url: 'https://x.example/p' });
   const res = await app.inject({
-    method: 'GET',
+    method: 'POST',
     url: `/api/articles/${otherArticle.id}/readable`,
     headers: { cookie },
+    payload: {},
   });
   expect(res.statusCode).toBe(404);
   expect(extractMock).not.toHaveBeenCalled();

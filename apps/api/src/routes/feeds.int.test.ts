@@ -217,16 +217,17 @@ test('re-subscribing to an existing feed dedups and does not refetch', async () 
   expect(requestMock.count).toBe(fetchesAfterFirst); // fast path: no new network fetch
 });
 
-test('GET /feeds/discover returns candidates and writes nothing', async () => {
+test('POST /feeds/discover returns candidates and writes nothing', async () => {
   const home = 'https://blog.example/';
   responses.set(home, {
     headers: { 'content-type': 'text/html' },
     body: '<html><head><link rel="alternate" type="application/rss+xml" href="/rss.xml"></head></html>',
   });
   const res = await app.inject({
-    method: 'GET',
-    url: `/api/feeds/discover?url=${encodeURIComponent(home)}`,
+    method: 'POST',
+    url: '/api/feeds/discover',
     headers: { cookie },
+    payload: { url: home },
   });
   expect(res.statusCode).toBe(200);
   expect(res.json().candidates).toHaveLength(1);
@@ -265,15 +266,16 @@ test('subscribe to a Bluesky profile URL stores its /rss feed', async () => {
   expect(list.json().items[0].unreadCount).toBe(1);
 });
 
-test('GET /feeds/discover on a Mastodon profile offers <profile>.rss', async () => {
+test('POST /feeds/discover on a Mastodon profile offers <profile>.rss', async () => {
   responses.set('https://hachyderm.io/@someone.rss', {
     headers: { 'content-type': 'application/rss+xml' },
     body: RSS('Someone'),
   });
   const res = await app.inject({
-    method: 'GET',
-    url: `/api/feeds/discover?url=${encodeURIComponent('https://hachyderm.io/@someone')}`,
+    method: 'POST',
+    url: '/api/feeds/discover',
     headers: { cookie },
+    payload: { url: 'https://hachyderm.io/@someone' },
   });
   expect(res.statusCode).toBe(200);
   expect(res.json().candidates).toEqual([
