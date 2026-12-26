@@ -1,13 +1,19 @@
+import type { RegistrationMode } from '@rss/shared';
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'vitest';
 import { buildApp } from '../app.js';
 import { db } from '../db/index.js';
 import { appSettings, invites, users } from '../db/schema.js';
+import { env } from '../env.js';
+import { resetLoginThrottle } from '../lib/login-throttle.js';
 import { loginAs, resetDb, seedAdmin, seedInvite, seedUser } from '../../test/helpers.js';
-import type { RegistrationMode } from '@rss/shared';
 
 let app: FastifyInstance;
+let testIp = '';
+let ipSeq = 0;
+
+const defaultSetupToken = env.SETUP_TOKEN;
 
 beforeAll(async () => {
   app = await buildApp();
@@ -18,6 +24,12 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   await resetDb();
+  resetLoginThrottle();
+  ipSeq++;
+  testIp = `198.51.100.${ipSeq}`;
+});
+afterEach(() => {
+  env.SETUP_TOKEN = defaultSetupToken;
 });
 
 const register = (over: Record<string, string> = {}) =>
@@ -31,6 +43,7 @@ const register = (over: Record<string, string> = {}) =>
       password: 'supersecret1',
       ...over,
     },
+    remoteAddress: testIp,
   });
 
 async function setMode(mode: RegistrationMode): Promise<void> {
@@ -63,6 +76,7 @@ test('login by email and by username, then /auth/me reflects the session', async
       method: 'POST',
       url: '/api/auth/login',
       payload: { identifier, password: 'supersecret1' },
+      remoteAddress: testIp,
     });
     expect(res.statusCode).toBe(200);
     const cookie = res.cookies.find((c) => c.name === 'rss_session');
@@ -89,6 +103,7 @@ test('bad credentials return 401', async () => {
     method: 'POST',
     url: '/api/auth/login',
     payload: { identifier: 'alice', password: 'wrongpassword' },
+    remoteAddress: testIp,
   });
   expect(res.statusCode).toBe(401);
 });
@@ -110,7 +125,7 @@ test('GET /auth/registration-mode reports the configured mode', async () => {
   await setMode('invite');
   const res = await app.inject({ method: 'GET', url: '/api/auth/registration-mode' });
   expect(res.statusCode).toBe(200);
-  expect(res.json()).toEqual({ mode: 'invite' });
+  expect(res.json()).toEqual({ mode: 'invite', setupTokenRequired: false });
 });
 
 test('the first user becomes admin even when the mode is closed', async () => {
@@ -240,9 +255,15 @@ const changePassword = (cookie: string, body: Record<string, unknown>) =>
     url: '/api/auth/change-password',
     headers: { cookie },
     payload: body,
+    remoteAddress: testIp,
   });
 const login = (identifier: string, password: string) =>
-  app.inject({ method: 'POST', url: '/api/auth/login', payload: { identifier, password } });
+  app.inject({
+    method: 'POST',
+    url: '/api/auth/login',
+    payload: { identifier, password },
+    remoteAddress: testIp,
+  });
 
 test('PATCH /auth/me updates display name and email', async () => {
   const { cookie } = await registerAlice();
@@ -314,6 +335,104 @@ test('change-password requires auth', async () => {
     method: 'POST',
     url: '/api/auth/change-password',
     payload: { currentPassword: 'x', newPassword: 'brandnewpass9' },
+    remoteAddress: testIp,
   });
   expect(res.statusCode).toBe(401);
+});
+
+// --- Abuse controls (GHSA-9vrr-gp86-v4vw) --------------------------------
+
+test('the first admin registration requires SETUP_TOKEN when configured', async () => {
+  env.SETUP_TOKEN = 'setup-secret-0123456789';
+  const mode = await app.inject({ method: 'GET', url: '/api/auth/registration-mode' });
+  expect(mode.json()).toMatchObject({ setupTokenRequired: true });
+
+  expect((await register()).statusCode).toBe(403);
+  expect((await register({ setupToken: 'wrong-token-0123456789' })).statusCode).toBe(403);
+
+  const ok = await register({ setupToken: env.SETUP_TOKEN });
+  expect(ok.statusCode).toBe(201);
+  expect(ok.json().role).toBe('admin');
+
+  const next = await register({ email: 'b@example.com', username: 'bob' });
+  expect(next.statusCode).toBe(201);
+  expect(next.json().role).toBe('user');
+});
+
+test('invalid login responses do not reveal whether an account exists', async () => {
+  await register();
+  const existing = await login('alice', 'wrongpass');
+  const missing = await login('missing@example.com', 'wrongpass');
+  expect(existing.statusCode).toBe(401);
+  expect(missing.statusCode).toBe(401);
+  expect(missing.json()).toEqual(existing.json());
+});
+
+test('repeated failed logins from one IP hit the login rate limit before the global limit', async () => {
+  let last = 0;
+  for (let i = 0; i < 11; i++) {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { identifier: `missing${i}@example.com`, password: 'wrongpass' },
+      remoteAddress: testIp,
+    });
+    if (i < 10) expect(res.statusCode).toBe(401);
+    last = res.statusCode;
+  }
+  expect(last).toBe(429);
+});
+
+test('repeated failed logins against one identifier are limited across IPs', async () => {
+  await register();
+  for (let i = 1; i <= 5; i++) {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { identifier: i === 1 ? 'ALICE' : 'alice', password: 'wrongpass' },
+      remoteAddress: `203.0.113.${i}`,
+    });
+    expect(res.statusCode).toBe(401);
+  }
+  const blocked = await app.inject({
+    method: 'POST',
+    url: '/api/auth/login',
+    payload: { identifier: 'alice', password: 'supersecret1' },
+    remoteAddress: '203.0.113.99',
+  });
+  expect(blocked.statusCode).toBe(429);
+});
+
+test('registration is limited per IP and still works for allowed requests', async () => {
+  await seedAdmin();
+  for (let i = 0; i < 5; i++) {
+    const res = await register({
+      email: `new${i}@example.com`,
+      username: `new${i}`,
+      displayName: `New ${i}`,
+    });
+    expect(res.statusCode).toBe(201);
+  }
+  const blocked = await register({
+    email: 'new5@example.com',
+    username: 'new5',
+    displayName: 'New 5',
+  });
+  expect(blocked.statusCode).toBe(429);
+});
+
+test('change-password is limited per user and IP', async () => {
+  const { cookie } = await registerAlice();
+  for (let i = 0; i < 5; i++) {
+    const res = await changePassword(cookie, {
+      currentPassword: 'wrongpass',
+      newPassword: 'brandnewpass9',
+    });
+    expect(res.statusCode).toBe(400);
+  }
+  const blocked = await changePassword(cookie, {
+    currentPassword: 'supersecret1',
+    newPassword: 'brandnewpass9',
+  });
+  expect(blocked.statusCode).toBe(429);
 });

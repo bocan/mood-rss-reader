@@ -17,6 +17,8 @@ x-app-env: &app-env
   # Optional. No value here on purpose: compose passes it on only when it is set
   # in .env. An empty string would fail the API's URL check at startup.
   PUBLIC_URL:
+  # Optional one-time token for the first admin registration.
+  SETUP_TOKEN:
 
 services:
   db:

@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto';
 import {
   changePasswordSchema,
   loginSchema,
@@ -7,12 +8,13 @@ import {
 } from '@rss/shared';
 import { and, count, eq, isNull, ne, or } from 'drizzle-orm';
 import type { CookieSerializeOptions } from '@fastify/cookie';
-import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { db } from '../db/index.js';
 import { invites, sessions, users } from '../db/schema.js';
-import { isProd } from '../env.js';
+import { env, isProd } from '../env.js';
 import { inviteRedeemable } from '../lib/admin.js';
 import { getAppSettings } from '../lib/app-settings.js';
+import { clearLoginFailures, isLoginThrottled, recordLoginFailure } from '../lib/login-throttle.js';
 import { hashPassword, verifyPassword } from '../lib/password.js';
 import { createSession, destroySession, resolveSession, SESSION_COOKIE } from '../lib/session.js';
 
@@ -46,134 +48,194 @@ async function issueSession(reply: FastifyReply, userId: string): Promise<void> 
   reply.setCookie(SESSION_COOKIE, token, cookieOptions(expiresAt));
 }
 
+function authRateLimit(max: number, timeWindow: string) {
+  return {
+    max,
+    timeWindow,
+    onExceeded: (request: FastifyRequest) =>
+      request.log.warn({ ip: request.ip }, 'auth rate limit exceeded'),
+  };
+}
+
+export const AUTH_RATE_LIMITS = {
+  login: authRateLimit(10, '1 minute'),
+  register: authRateLimit(5, '1 hour'),
+  changePassword: authRateLimit(5, '15 minutes'),
+};
+
+const CHANGE_PASSWORD_RATE_LIMIT = {
+  ...AUTH_RATE_LIMITS.changePassword,
+  keyGenerator: (request: FastifyRequest) => `${request.user?.id ?? 'anonymous'}:${request.ip}`,
+};
+
+function hasValidSetupToken(provided: string | undefined): boolean {
+  if (!env.SETUP_TOKEN || !provided) return false;
+  const expected = Buffer.from(env.SETUP_TOKEN, 'utf8');
+  const actual = Buffer.from(provided, 'utf8');
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
+}
+
 export async function authRoutes(app: FastifyInstance): Promise<void> {
-  app.post('/auth/register', async (request, reply) => {
-    const input = registerSchema.parse(request.body);
+  app.post(
+    '/auth/register',
+    { config: { rateLimit: AUTH_RATE_LIMITS.register } },
+    async (request, reply) => {
+      const input = registerSchema.parse(request.body);
 
-    const clash = await db
-      .select({ id: users.id })
-      .from(users)
-      .where(or(eq(users.email, input.email), eq(users.username, input.username)))
-      .limit(1);
-    if (clash.length > 0) {
-      return reply.code(409).send({
-        error: 'Conflict',
-        message: 'Email or username already in use',
-        statusCode: 409,
-      });
-    }
-
-    const counted = await db.select({ value: count() }).from(users);
-    const isFirstUser = (counted[0]?.value ?? 0) === 0;
-
-    // Decide the role and which invite (if any) this registration redeems.
-    let role: 'admin' | 'user' = 'user';
-    let inviteToRedeem: { id: string } | null = null;
-
-    if (isFirstUser) {
-      // Bootstrap: the very first account is always the admin, regardless of
-      // registration mode, and does not consume an invite.
-      role = 'admin';
-    } else {
-      const { registrationMode } = await getAppSettings();
-      if (registrationMode === 'closed') {
-        return reply.code(403).send({
-          error: 'Forbidden',
-          message: 'Registration is closed',
-          statusCode: 403,
+      const clash = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(or(eq(users.email, input.email), eq(users.username, input.username)))
+        .limit(1);
+      if (clash.length > 0) {
+        return reply.code(409).send({
+          error: 'Conflict',
+          message: 'Email or username already in use',
+          statusCode: 409,
         });
       }
-      if (registrationMode === 'invite') {
-        const denied = () =>
-          reply.code(403).send({
+
+      const counted = await db.select({ value: count() }).from(users);
+      const isFirstUser = (counted[0]?.value ?? 0) === 0;
+
+      // Decide the role and which invite (if any) this registration redeems.
+      let role: 'admin' | 'user' = 'user';
+      let inviteToRedeem: { id: string } | null = null;
+
+      if (isFirstUser) {
+        // Bootstrap: the very first account is always the admin, regardless of
+        // registration mode, and does not consume an invite. When SETUP_TOKEN is
+        // configured, the operator must present it to claim the admin account.
+        if (env.SETUP_TOKEN && !hasValidSetupToken(input.setupToken)) {
+          return reply.code(403).send({
+            error: 'Forbidden',
+            message: 'A valid setup token is required',
+            statusCode: 403,
+          });
+        }
+        role = 'admin';
+      } else {
+        const { registrationMode } = await getAppSettings();
+        if (registrationMode === 'closed') {
+          return reply.code(403).send({
+            error: 'Forbidden',
+            message: 'Registration is closed',
+            statusCode: 403,
+          });
+        }
+        if (registrationMode === 'invite') {
+          const denied = () =>
+            reply.code(403).send({
+              error: 'Forbidden',
+              message: 'A valid invite is required',
+              statusCode: 403,
+            });
+          if (!input.inviteToken) return denied();
+          const [invite] = await db
+            .select()
+            .from(invites)
+            .where(eq(invites.token, input.inviteToken))
+            .limit(1);
+          if (!invite || !inviteRedeemable(invite, input.email, new Date())) return denied();
+          role = invite.role;
+          inviteToRedeem = { id: invite.id };
+        }
+      }
+
+      const passwordHash = await hashPassword(input.password);
+
+      // Insert the user and redeem the invite atomically. The invite UPDATE
+      // re-checks redeemedAt IS NULL so two concurrent redemptions cannot both win.
+      let created: typeof users.$inferSelect;
+      try {
+        created = await db.transaction(async (tx) => {
+          const [row] = await tx
+            .insert(users)
+            .values({
+              email: input.email,
+              username: input.username,
+              displayName: input.displayName,
+              passwordHash,
+              role,
+            })
+            .returning();
+          if (inviteToRedeem) {
+            const redeemed = await tx
+              .update(invites)
+              .set({ redeemedByUserId: row!.id, redeemedAt: new Date() })
+              .where(and(eq(invites.id, inviteToRedeem.id), isNull(invites.redeemedAt)))
+              .returning({ id: invites.id });
+            if (redeemed.length !== 1) throw new InviteRaceError();
+          }
+          return row!;
+        });
+      } catch (err) {
+        if (err instanceof InviteRaceError) {
+          return reply.code(403).send({
             error: 'Forbidden',
             message: 'A valid invite is required',
             statusCode: 403,
           });
-        if (!input.inviteToken) return denied();
-        const [invite] = await db
-          .select()
-          .from(invites)
-          .where(eq(invites.token, input.inviteToken))
-          .limit(1);
-        if (!invite || !inviteRedeemable(invite, input.email, new Date())) return denied();
-        role = invite.role;
-        inviteToRedeem = { id: invite.id };
-      }
-    }
-
-    const passwordHash = await hashPassword(input.password);
-
-    // Insert the user and redeem the invite atomically. The invite UPDATE
-    // re-checks redeemedAt IS NULL so two concurrent redemptions cannot both win.
-    let created: typeof users.$inferSelect;
-    try {
-      created = await db.transaction(async (tx) => {
-        const [row] = await tx
-          .insert(users)
-          .values({
-            email: input.email,
-            username: input.username,
-            displayName: input.displayName,
-            passwordHash,
-            role,
-          })
-          .returning();
-        if (inviteToRedeem) {
-          const redeemed = await tx
-            .update(invites)
-            .set({ redeemedByUserId: row!.id, redeemedAt: new Date() })
-            .where(and(eq(invites.id, inviteToRedeem.id), isNull(invites.redeemedAt)))
-            .returning({ id: invites.id });
-          if (redeemed.length !== 1) throw new InviteRaceError();
         }
-        return row!;
-      });
-    } catch (err) {
-      if (err instanceof InviteRaceError) {
-        return reply.code(403).send({
-          error: 'Forbidden',
-          message: 'A valid invite is required',
-          statusCode: 403,
+        throw err;
+      }
+
+      await issueSession(reply, created.id);
+      return reply.code(201).send(toPublicUser(created));
+    },
+  );
+
+  app.post(
+    '/auth/login',
+    { config: { rateLimit: AUTH_RATE_LIMITS.login } },
+    async (request, reply) => {
+      const input = loginSchema.parse(request.body);
+      if (isLoginThrottled(input.identifier)) {
+        request.log.warn({ ip: request.ip }, 'login blocked by identifier throttle');
+        return reply.code(429).send({
+          error: 'TooManyRequests',
+          message: 'Too many login attempts. Try again later.',
+          statusCode: 429,
         });
       }
-      throw err;
-    }
 
-    await issueSession(reply, created.id);
-    return reply.code(201).send(toPublicUser(created));
-  });
+      const [user] = await db
+        .select()
+        .from(users)
+        .where(or(eq(users.email, input.identifier), eq(users.username, input.identifier)))
+        .limit(1);
 
-  app.post('/auth/login', async (request, reply) => {
-    const input = loginSchema.parse(request.body);
+      // Verify even when the user is missing to blunt timing-based enumeration.
+      const digest =
+        user?.passwordHash ?? '$argon2id$v=19$m=19456,t=2,p=1$notarealhash$notarealhash';
+      const ok = await verifyPassword(digest, input.password);
 
-    const [user] = await db
-      .select()
-      .from(users)
-      .where(or(eq(users.email, input.identifier), eq(users.username, input.identifier)))
-      .limit(1);
+      // Reject disabled accounts identically to bad credentials (no oracle).
+      if (!user || !ok || user.disabledAt !== null) {
+        recordLoginFailure(input.identifier);
+        request.log.warn({ ip: request.ip }, 'login failed');
+        return reply.code(401).send({
+          error: 'Unauthorized',
+          message: 'Invalid credentials',
+          statusCode: 401,
+        });
+      }
 
-    // Verify even when the user is missing to blunt timing-based enumeration.
-    const digest = user?.passwordHash ?? '$argon2id$v=19$m=19456,t=2,p=1$notarealhash$notarealhash';
-    const ok = await verifyPassword(digest, input.password);
-
-    // Reject disabled accounts identically to bad credentials (no oracle).
-    if (!user || !ok || user.disabledAt !== null) {
-      return reply.code(401).send({
-        error: 'Unauthorized',
-        message: 'Invalid credentials',
-        statusCode: 401,
-      });
-    }
-
-    await issueSession(reply, user.id);
-    return toPublicUser(user);
-  });
+      clearLoginFailures(input.identifier);
+      await issueSession(reply, user.id);
+      return toPublicUser(user);
+    },
+  );
 
   // Unauthenticated: lets the register page adapt to the instance's mode.
   app.get('/auth/registration-mode', async () => {
     const { registrationMode } = await getAppSettings();
-    return { mode: registrationMode };
+    let setupTokenRequired = false;
+    if (env.SETUP_TOKEN) {
+      const [counted] = await db.select({ value: count() }).from(users);
+      setupTokenRequired = (counted?.value ?? 0) === 0;
+    }
+    return { mode: registrationMode, setupTokenRequired };
   });
 
   app.post('/auth/logout', async (request, reply) => {
@@ -233,42 +295,49 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
 
   // Change the caller's password after confirming the current one. Other
   // sessions are invalidated; the current session stays valid (SPEC-017).
-  app.post('/auth/change-password', { preHandler: app.requireAuth }, async (request, reply) => {
-    const input = changePasswordSchema.parse(request.body);
-    const userId = request.user!.id;
+  app.post(
+    '/auth/change-password',
+    {
+      preHandler: app.requireAuth,
+      config: { rateLimit: CHANGE_PASSWORD_RATE_LIMIT },
+    },
+    async (request, reply) => {
+      const input = changePasswordSchema.parse(request.body);
+      const userId = request.user!.id;
 
-    const [row] = await db
-      .select({ passwordHash: users.passwordHash })
-      .from(users)
-      .where(eq(users.id, userId))
-      .limit(1);
-    const ok = row ? await verifyPassword(row.passwordHash, input.currentPassword) : false;
-    if (!ok) {
-      return reply.code(400).send({
-        error: 'Bad Request',
-        message: 'Current password is incorrect',
-        statusCode: 400,
+      const [row] = await db
+        .select({ passwordHash: users.passwordHash })
+        .from(users)
+        .where(eq(users.id, userId))
+        .limit(1);
+      const ok = row ? await verifyPassword(row.passwordHash, input.currentPassword) : false;
+      if (!ok) {
+        return reply.code(400).send({
+          error: 'Bad Request',
+          message: 'Current password is incorrect',
+          statusCode: 400,
+        });
+      }
+
+      const passwordHash = await hashPassword(input.newPassword);
+      const currentToken = request.cookies[SESSION_COOKIE];
+      await db.transaction(async (tx) => {
+        await tx
+          .update(users)
+          .set({ passwordHash, updatedAt: new Date() })
+          .where(eq(users.id, userId));
+        // Sign out every other device; keep the caller's current session working.
+        await tx
+          .delete(sessions)
+          .where(
+            and(
+              eq(sessions.userId, userId),
+              currentToken ? ne(sessions.id, currentToken) : undefined,
+            ),
+          );
       });
-    }
 
-    const passwordHash = await hashPassword(input.newPassword);
-    const currentToken = request.cookies[SESSION_COOKIE];
-    await db.transaction(async (tx) => {
-      await tx
-        .update(users)
-        .set({ passwordHash, updatedAt: new Date() })
-        .where(eq(users.id, userId));
-      // Sign out every other device; keep the caller's current session working.
-      await tx
-        .delete(sessions)
-        .where(
-          and(
-            eq(sessions.userId, userId),
-            currentToken ? ne(sessions.id, currentToken) : undefined,
-          ),
-        );
-    });
-
-    return reply.code(204).send();
-  });
+      return reply.code(204).send();
+    },
+  );
 }

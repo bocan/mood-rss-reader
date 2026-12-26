@@ -45,8 +45,9 @@ each other.
 - **Built to be read by screen readers too.** Live-region announcements,
   focus-managed dialogs, skip links, labeled controls.
 
-The first account to register becomes the admin; after that, open
-registration, invites, or closed, your call.
+The first account to register becomes the admin. Set `SETUP_TOKEN` before
+exposing a fresh instance to require that token for the first admin
+registration. After that, open registration, invites, or closed, your call.
 
 ## Stack
 
@@ -92,7 +93,8 @@ pnpm dev                      # web on :5173, api on :3000 (proxied)
 ```
 
 Register the first account through the UI. The **first** user to register becomes
-the admin.
+the admin. For a new public deployment, set `SETUP_TOKEN` in `.env` first; the
+register form will ask for it once, and it is not needed after setup.
 
 To run the feed worker locally:
 

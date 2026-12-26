@@ -62,6 +62,10 @@ const envSchema = z.object({
   // Comma-separated IP addresses or CIDRs of reverse proxies whose
   // X-Forwarded-* headers are trusted. Empty or unset trusts no proxy.
   TRUSTED_PROXIES: z.string().optional(),
+
+  // Optional one-time token required for the first admin registration. Set a
+  // long random value before exposing a fresh instance.
+  SETUP_TOKEN: z.string().min(16).optional(),
 });
 
 const parsed = envSchema.safeParse(process.env);

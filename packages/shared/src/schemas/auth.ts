@@ -11,6 +11,8 @@ export const registerSchema = z.object({
   password: z.string().min(8).max(256),
   // Present when registering through an invite link (SPEC-012).
   inviteToken: z.string().optional(),
+  // Required for the first admin account when SETUP_TOKEN is configured.
+  setupToken: z.string().optional(),
 });
 export type RegisterInput = z.infer<typeof registerSchema>;
 
