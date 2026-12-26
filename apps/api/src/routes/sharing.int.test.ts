@@ -294,6 +294,16 @@ describe('public share pages', () => {
     expect(html).toContain('rel="alternate" type="application/feed+json"');
   });
 
+  test('public pages include the Content Security Policy header', async () => {
+    await seedPublicSharer();
+    const res = await app.inject({ method: 'GET', url: '/u/sharer' });
+    expect(res.statusCode).toBe(200);
+    const csp = String(res.headers['content-security-policy'] ?? '');
+    expect(csp).toContain("default-src 'self'");
+    expect(csp).toContain("script-src 'self'");
+    expect(csp).toContain("frame-ancestors 'self'");
+  });
+
   test('public links ignore forged Host headers and use configured origins', async () => {
     await seedPublicSharer();
     const oldPublicUrl = env.PUBLIC_URL;
