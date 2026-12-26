@@ -12,7 +12,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { db } from '../db/index.js';
 import { invites, sessions, users } from '../db/schema.js';
 import { env, isProd } from '../env.js';
-import { inviteRedeemable } from '../lib/admin.js';
+import { inviteRedeemable, lockUserRoles } from '../lib/admin.js';
 import { getAppSettings } from '../lib/app-settings.js';
 import { clearLoginFailures, isLoginThrottled, recordLoginFailure } from '../lib/login-throttle.js';
 import { hashPassword, verifyPassword } from '../lib/password.js';
@@ -21,6 +21,9 @@ import { createSession, destroySession, resolveSession, SESSION_COOKIE } from '.
 // Thrown when two registrations race for the same single-use invite; the loser's
 // transaction rolls back and the request is rejected like any invalid invite.
 class InviteRaceError extends Error {}
+class RegistrationConflictError extends Error {}
+class RegistrationDeniedError extends Error {}
+class SetupTokenError extends Error {}
 
 function cookieOptions(expiresAt?: Date): CookieSerializeOptions {
   return {
@@ -81,74 +84,56 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     { config: { rateLimit: AUTH_RATE_LIMITS.register } },
     async (request, reply) => {
       const input = registerSchema.parse(request.body);
-
-      const clash = await db
-        .select({ id: users.id })
-        .from(users)
-        .where(or(eq(users.email, input.email), eq(users.username, input.username)))
-        .limit(1);
-      if (clash.length > 0) {
-        return reply.code(409).send({
-          error: 'Conflict',
-          message: 'Email or username already in use',
-          statusCode: 409,
-        });
-      }
-
-      const counted = await db.select({ value: count() }).from(users);
-      const isFirstUser = (counted[0]?.value ?? 0) === 0;
-
-      // Decide the role and which invite (if any) this registration redeems.
-      let role: 'admin' | 'user' = 'user';
-      let inviteToRedeem: { id: string } | null = null;
-
-      if (isFirstUser) {
-        // Bootstrap: the very first account is always the admin, regardless of
-        // registration mode, and does not consume an invite. When SETUP_TOKEN is
-        // configured, the operator must present it to claim the admin account.
-        if (env.SETUP_TOKEN && !hasValidSetupToken(input.setupToken)) {
-          return reply.code(403).send({
-            error: 'Forbidden',
-            message: 'A valid setup token is required',
-            statusCode: 403,
-          });
-        }
-        role = 'admin';
-      } else {
-        const { registrationMode } = await getAppSettings();
-        if (registrationMode === 'closed') {
-          return reply.code(403).send({
-            error: 'Forbidden',
-            message: 'Registration is closed',
-            statusCode: 403,
-          });
-        }
-        if (registrationMode === 'invite') {
-          const denied = () =>
-            reply.code(403).send({
-              error: 'Forbidden',
-              message: 'A valid invite is required',
-              statusCode: 403,
-            });
-          if (!input.inviteToken) return denied();
-          const [invite] = await db
-            .select()
-            .from(invites)
-            .where(eq(invites.token, input.inviteToken))
-            .limit(1);
-          if (!invite || !inviteRedeemable(invite, input.email, new Date())) return denied();
-          role = invite.role;
-          inviteToRedeem = { id: invite.id };
-        }
-      }
-
       const passwordHash = await hashPassword(input.password);
 
-      // Insert the user and redeem the invite atomically. The invite UPDATE
-      // re-checks redeemedAt IS NULL so two concurrent redemptions cannot both win.
+      // Insert the user and redeem the invite atomically. The role lock makes
+      // first-user bootstrap and invite redemption safe under concurrency.
       let created: typeof users.$inferSelect;
       try {
         created = await db.transaction(async (tx) => {
+          await lockUserRoles(tx);
+
+          const clash = await tx
+            .select({ id: users.id })
+            .from(users)
+            .where(or(eq(users.email, input.email), eq(users.username, input.username)))
+            .limit(1);
+          if (clash.length > 0) throw new RegistrationConflictError();
+
+          const counted = await tx.select({ value: count() }).from(users);
+          const isFirstUser = (counted[0]?.value ?? 0) === 0;
+
+          // Decide the role and which invite (if any) this registration redeems.
+          let role: 'admin' | 'user' = 'user';
+          let inviteToRedeem: { id: string } | null = null;
+
+          if (isFirstUser) {
+            // Bootstrap: the very first account is always the admin, regardless of
+            // registration mode, and does not consume an invite. When SETUP_TOKEN is
+            // configured, the operator must present it to claim the admin account.
+            if (env.SETUP_TOKEN && !hasValidSetupToken(input.setupToken)) {
+              throw new SetupTokenError();
+            }
+            role = 'admin';
+          } else {
+            const { registrationMode } = await getAppSettings();
+            if (registrationMode === 'closed') {
+              throw new RegistrationDeniedError('Registration is closed');
+            }
+            if (registrationMode === 'invite') {
+              const denied = () => new RegistrationDeniedError('A valid invite is required');
+              if (!input.inviteToken) throw denied();
+              const [invite] = await tx
+                .select()
+                .from(invites)
+                .where(eq(invites.token, input.inviteToken))
+                .limit(1);
+              if (!invite || !inviteRedeemable(invite, input.email, new Date())) throw denied();
+              role = invite.role;
+              inviteToRedeem = { id: invite.id };
+            }
+          }
+
           const [row] = await tx
             .insert(users)
             .values({
@@ -170,6 +155,27 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
           return row!;
         });
       } catch (err) {
+        if (err instanceof RegistrationConflictError) {
+          return reply.code(409).send({
+            error: 'Conflict',
+            message: 'Email or username already in use',
+            statusCode: 409,
+          });
+        }
+        if (err instanceof SetupTokenError) {
+          return reply.code(403).send({
+            error: 'Forbidden',
+            message: 'A valid setup token is required',
+            statusCode: 403,
+          });
+        }
+        if (err instanceof RegistrationDeniedError) {
+          return reply.code(403).send({
+            error: 'Forbidden',
+            message: err.message,
+            statusCode: 403,
+          });
+        }
         if (err instanceof InviteRaceError) {
           return reply.code(403).send({
             error: 'Forbidden',

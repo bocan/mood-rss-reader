@@ -63,6 +63,15 @@ test('first registration becomes admin, the next becomes user', async () => {
   expect(r2.json().role).toBe('user');
 });
 
+test('two concurrent first registrations produce only one admin', async () => {
+  const [r1, r2] = await Promise.all([
+    register({ email: 'one@example.com', username: 'one', displayName: 'One' }),
+    register({ email: 'two@example.com', username: 'two', displayName: 'Two' }),
+  ]);
+  expect([r1.statusCode, r2.statusCode]).toEqual([201, 201]);
+  expect([r1.json().role, r2.json().role].sort()).toEqual(['admin', 'user']);
+});
+
 test('duplicate email or username returns 409', async () => {
   await register();
   const dup = await register({ username: 'alice2' }); // same email

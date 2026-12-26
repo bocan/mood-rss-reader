@@ -10,7 +10,7 @@ import { and, count, desc, eq, isNull } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { db } from '../db/index.js';
 import { appSettings, invites, sessions, users } from '../db/schema.js';
-import { isLastAdminRemoval, newInviteToken } from '../lib/admin.js';
+import { isLastAdminRemoval, lockUserRoles, newInviteToken } from '../lib/admin.js';
 import { getAppSettings } from '../lib/app-settings.js';
 
 // Sentinel errors thrown inside transactions and mapped to HTTP responses.
@@ -70,6 +70,7 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
 
     try {
       const updated = await db.transaction(async (tx) => {
+        await lockUserRoles(tx);
         const [target] = await tx.select().from(users).where(eq(users.id, id)).limit(1);
         if (!target) throw new NotFoundError();
 
@@ -110,6 +111,7 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
     const { id } = request.params;
     try {
       await db.transaction(async (tx) => {
+        await lockUserRoles(tx);
         const [target] = await tx.select().from(users).where(eq(users.id, id)).limit(1);
         if (!target) throw new NotFoundError();
 

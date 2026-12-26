@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import type { FastifyInstance, InjectOptions } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { buildApp } from '../app.js';
@@ -165,6 +165,42 @@ describe('the last active admin cannot be removed', () => {
     // Only one ACTIVE admin remains, so demoting them is still blocked.
     const res = await call('PATCH', `/api/admin/users/${active.id}`, cookie, { role: 'user' });
     expect(res.statusCode).toBe(409);
+  });
+
+  const activeAdmins = () =>
+    db
+      .select()
+      .from(users)
+      .where(and(eq(users.role, 'admin'), isNull(users.disabledAt)));
+
+  test('concurrent demotions of two admins leave one active admin', async () => {
+    const a = await seedAdmin();
+    const b = await seedAdmin();
+    const cookieA = await loginAs(a);
+    const cookieB = await loginAs(b);
+
+    const [r1, r2] = await Promise.all([
+      call('PATCH', `/api/admin/users/${b.id}`, cookieA, { role: 'user' }),
+      call('PATCH', `/api/admin/users/${a.id}`, cookieB, { role: 'user' }),
+    ]);
+    expect([r1.statusCode, r2.statusCode].sort((x, y) => x - y)).toEqual([200, 409]);
+    expect(await activeAdmins()).toHaveLength(1);
+  });
+
+  test('concurrent delete and demote leave an active admin', async () => {
+    const a = await seedAdmin();
+    const b = await seedAdmin();
+    const cookieA = await loginAs(a);
+    const cookieB = await loginAs(b);
+
+    const [deleted, demoted] = await Promise.all([
+      call('DELETE', `/api/admin/users/${b.id}`, cookieA),
+      call('PATCH', `/api/admin/users/${a.id}`, cookieB, { role: 'user' }),
+    ]);
+    expect([deleted.statusCode, demoted.statusCode]).toContain(409);
+    const winner = deleted.statusCode === 409 ? demoted.statusCode : deleted.statusCode;
+    expect([200, 204]).toContain(winner);
+    expect((await activeAdmins()).length).toBeGreaterThanOrEqual(1);
   });
 });
 
