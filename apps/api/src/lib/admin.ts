@@ -1,8 +1,19 @@
 import { randomBytes } from 'node:crypto';
+import { sql } from 'drizzle-orm';
+import type { Tx } from './ordering.js';
 
 /** Opaque, URL-safe invite token. */
 export function newInviteToken(): string {
   return randomBytes(32).toString('base64url');
+}
+
+/**
+ * Serialize changes that can alter the set of active admins: first-user
+ * bootstrap registration, admin role changes, and admin deletes. Acquire this
+ * at the start of the transaction before reading the admin count.
+ */
+export async function lockUserRoles(tx: Tx): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended('user-roles', 0))`);
 }
 
 /**
