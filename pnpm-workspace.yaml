@@ -51,7 +51,7 @@ overrides:
   # HTML parsing and sanitization dependencies (untrusted feed/article HTML).
   domutils@<4.1.0: ^4.1.2
   # @fastify/static's static-file path glob and its matcher.
-  glob@>=14.0.0 <14.0.6: ^14.0.9
+  glob@>=14.0.0 <14.0.6: ^15.0.0
   minimatch@>=11.0.0 <11.0.8: ^11.0.26
   # Fastify plugin version checks.
   semver@>=7.0.0 <7.8.6: ^7.8.6
