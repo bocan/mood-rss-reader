@@ -89,6 +89,7 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
-    sourcemap: true,
+    // Do not publish source maps unless explicitly requested at build time.
+    sourcemap: process.env.SOURCE_MAPS === 'true',
   },
 });

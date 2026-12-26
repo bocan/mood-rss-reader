@@ -15,6 +15,28 @@ import { publicRoutes } from './routes/public.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
+// The SPA uses same-origin scripts and API calls, inline style props, external
+// feed images, podcast media, and the article Web view in an iframe. Inline
+// styles are needed by the app and the zero-JS public pages.
+const CONTENT_SECURITY_POLICY = {
+  useDefaults: false,
+  directives: {
+    'default-src': ["'self'"],
+    'script-src': ["'self'"],
+    'style-src': ["'self'", "'unsafe-inline'"],
+    'img-src': ["'self'", 'data:', 'blob:', 'https:', 'http:'],
+    'media-src': ["'self'", 'blob:', 'https:', 'http:'],
+    'frame-src': ["'self'", 'https:', 'http:'],
+    'connect-src': ["'self'"],
+    'font-src': ["'self'"],
+    'worker-src': ["'self'"],
+    'object-src': ["'none'"],
+    'base-uri': ["'none'"],
+    'form-action': ["'self'"],
+    'frame-ancestors': ["'self'"],
+  },
+};
+
 function resolveWebDist(): string | null {
   const candidates = [
     process.env.WEB_DIST,
@@ -45,8 +67,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   });
 
   await app.register(helmet, {
-    // The SPA is served from the same origin; tune CSP when hardening for prod.
-    contentSecurityPolicy: false,
+    contentSecurityPolicy: CONTENT_SECURITY_POLICY,
   });
   await app.register(cors, {
     origin: env.APP_ORIGIN,
