@@ -14,5 +14,10 @@
 
 {$SITE_ADDRESS} {
 	tls internal
-	reverse_proxy api:3000
+	reverse_proxy api:3000 {
+		# Overwrite forwarding headers from the client instead of passing them on.
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Forwarded-Host {host}
+		header_up X-Forwarded-Proto {scheme}
+	}
 }

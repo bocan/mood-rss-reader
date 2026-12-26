@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest'
 import { buildApp } from '../app.js';
 import { db } from '../db/index.js';
 import { articles, articleStates, feeds, profiles } from '../db/schema.js';
+import { env } from '../env.js';
 import {
   loginAs,
   resetDb,
@@ -291,6 +292,38 @@ describe('public share pages', () => {
     expect(html).toContain('class="h-entry"');
     expect(html).toContain('rel="alternate" type="application/atom+xml"');
     expect(html).toContain('rel="alternate" type="application/feed+json"');
+  });
+
+  test('public links ignore forged Host headers and use configured origins', async () => {
+    await seedPublicSharer();
+    const oldPublicUrl = env.PUBLIC_URL;
+    const oldAppOrigin = env.APP_ORIGIN;
+    const spoof = {
+      host: 'forged.example',
+      'x-forwarded-host': 'forged.example',
+      'x-forwarded-proto': 'https',
+    };
+    try {
+      env.PUBLIC_URL = 'https://reader.example';
+      for (const url of ['/u/sharer', '/u/sharer/feed.xml', '/u/sharer/feed.json']) {
+        const res = await app.inject({ method: 'GET', url, headers: spoof });
+        expect(res.statusCode).toBe(200);
+        expect(res.body).toContain('https://reader.example/u/sharer');
+        expect(res.body).not.toContain('forged.example');
+      }
+
+      env.PUBLIC_URL = undefined;
+      env.APP_ORIGIN = 'https://app.example';
+      for (const url of ['/u/sharer', '/u/sharer/feed.xml']) {
+        const res = await app.inject({ method: 'GET', url, headers: spoof });
+        expect(res.statusCode).toBe(200);
+        expect(res.body).toContain('https://app.example/u/sharer');
+        expect(res.body).not.toContain('forged.example');
+      }
+    } finally {
+      env.PUBLIC_URL = oldPublicUrl;
+      env.APP_ORIGIN = oldAppOrigin;
+    }
   });
 
   test('omits unsafe feed-derived URLs on the page and feeds', async () => {

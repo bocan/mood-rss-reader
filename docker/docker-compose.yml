@@ -54,6 +54,9 @@ services:
       <<: *app-env
       API_PORT: 3000
       API_HOST: 0.0.0.0
+      # Trust only the fixed Caddy address on this compose network, unless an
+      # operator overrides it for a different reverse proxy.
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-172.30.0.2}
     # Bound to localhost only: LAN devices reach the app over HTTPS via caddy,
     # so the plain-HTTP API is not exposed on the network.
     ports:
@@ -96,8 +99,17 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
+    networks:
+      default:
+        ipv4_address: 172.30.0.2
     depends_on:
       - api
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
 
 volumes:
   db-data:

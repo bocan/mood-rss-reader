@@ -55,8 +55,13 @@ const envSchema = z.object({
 
   // Public base URL of this instance (scheme + host, no trailing slash).
   // Used for absolute links on the public share pages/feeds (SPEC-019).
-  // When unset, public routes derive it from the incoming request.
+  // When unset, public routes use APP_ORIGIN. Request Host headers are never
+  // used to build links.
   PUBLIC_URL: z.url().optional(),
+
+  // Comma-separated IP addresses or CIDRs of reverse proxies whose
+  // X-Forwarded-* headers are trusted. Empty or unset trusts no proxy.
+  TRUSTED_PROXIES: z.string().optional(),
 });
 
 const parsed = envSchema.safeParse(process.env);

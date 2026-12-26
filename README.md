@@ -110,6 +110,19 @@ docker compose -f docker/docker-compose.yml up -d --build
 This starts Postgres, runs migrations once, then launches the API (serving the
 SPA on `:3000`) and the feed worker.
 
+### Reverse proxy and public URLs
+
+The supplied compose stack puts Caddy in front of the API. The API trusts only
+Caddy's fixed container address through `TRUSTED_PROXIES`. If you use another
+reverse proxy, set `TRUSTED_PROXIES` to its IP address or CIDR (comma-separated).
+Leave it unset for direct exposure, so clients cannot spoof `X-Forwarded-For`,
+`X-Forwarded-Host`, or `X-Forwarded-Proto`.
+
+Public share pages and feeds build absolute links from `PUBLIC_URL` when set,
+otherwise from `APP_ORIGIN`. They never use the request `Host` header. Set
+`PUBLIC_URL` to the public base URL and `APP_ORIGIN` to the public web origin
+for production deployments.
+
 ### The published image
 
 Each push to `main` (and each `v*` tag) publishes
