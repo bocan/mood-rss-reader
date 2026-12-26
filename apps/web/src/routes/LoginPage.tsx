@@ -21,6 +21,7 @@ export function LoginPage() {
   const register = useRegister();
   const { data: reg } = useRegistrationMode();
   const registrationMode = reg?.mode ?? 'open';
+  const setupTokenRequired = reg?.setupTokenRequired ?? false;
   const pending = login.isPending || register.isPending;
   const error = login.error ?? register.error;
 
@@ -39,6 +40,7 @@ export function LoginPage() {
         displayName: String(form.get('displayName')),
         password: String(form.get('password')),
         ...(inviteToken ? { inviteToken } : {}),
+        ...(setupTokenRequired ? { setupToken: String(form.get('setupToken') ?? '') } : {}),
       });
     }
   }
@@ -83,6 +85,14 @@ export function LoginPage() {
                     <p className="rounded-md bg-primary/10 px-3 py-2 text-xs text-primary">
                       You are registering with an invite.
                     </p>
+                  )}
+                  {setupTokenRequired && (
+                    <Field
+                      name="setupToken"
+                      type="password"
+                      label="Setup token"
+                      autoComplete="off"
+                    />
                   )}
                   <Field name="email" type="email" label="Email" autoComplete="email" />
                   <Field name="username" label="Username" autoComplete="username" />

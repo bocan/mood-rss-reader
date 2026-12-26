@@ -104,4 +104,10 @@ describe('LoginPage register link and password rule', () => {
     renderAt('/login');
     expect(screen.getByLabelText('Password')).not.toHaveAttribute('minlength');
   });
+
+  test('the setup token field appears when first-admin setup requires it', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ mode: 'open', setupTokenRequired: true }));
+    renderAt('/register');
+    expect(await screen.findByLabelText('Setup token')).toBeInTheDocument();
+  });
 });

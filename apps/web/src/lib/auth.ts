@@ -17,7 +17,8 @@ const SESSION_KEY = ['auth', 'me'] as const;
 export function useRegistrationMode() {
   return useQuery({
     queryKey: ['auth', 'registration-mode'],
-    queryFn: () => api<{ mode: RegistrationMode }>('/auth/registration-mode'),
+    queryFn: () =>
+      api<{ mode: RegistrationMode; setupTokenRequired?: boolean }>('/auth/registration-mode'),
     staleTime: 5 * 60_000,
   });
 }
