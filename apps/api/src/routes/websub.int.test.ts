@@ -7,6 +7,7 @@ import { db } from '../db/index.js';
 import { articles, feeds } from '../db/schema.js';
 import { findDueFeeds, findLeasesDueForRenewal } from '../worker/poll.js';
 import { resetDb, seedFeed } from '../../test/helpers.js';
+import { WEBSUB_BODY_LIMIT_BYTES, WEBSUB_CALLBACK_RATE_LIMIT } from './websub.js';
 
 let app: FastifyInstance;
 
@@ -22,7 +23,8 @@ beforeEach(async () => {
 });
 
 const SECRET = 'test-secret';
-const TOKEN = 'cafedeadbeef';
+const TOKEN = '0123456789abcdef0123456789abcdef';
+const UNKNOWN_TOKEN = 'ffffffffffffffffffffffffffffffff';
 const TOPIC = 'https://blog.example/feed.xml';
 
 async function seedWebsubFeed(overrides: Record<string, unknown> = {}) {
@@ -168,6 +170,22 @@ describe('content distribution (POST)', () => {
     expect(res.statusCode).toBe(410);
   });
 
+  test('an unknown token is rejected before body parsing', async () => {
+    const res = await push(
+      Buffer.alloc(WEBSUB_BODY_LIMIT_BYTES + 1, 'x').toString('utf8'),
+      { 'x-hub-signature': signed(PUSH_XML) },
+      UNKNOWN_TOKEN,
+    );
+    expect(res.statusCode).toBe(410);
+  });
+
+  test('an oversized body for a valid token gets 413 before storing', async () => {
+    const feed = await seedWebsubFeed({ websubState: 'active' });
+    const res = await push(Buffer.alloc(WEBSUB_BODY_LIMIT_BYTES + 1, 'x').toString('utf8'));
+    expect(res.statusCode).toBe(413);
+    expect(await db.select().from(articles).where(eq(articles.feedId, feed.id))).toHaveLength(0);
+  });
+
   test('an unparseable signed body schedules an immediate poll', async () => {
     const feed = await seedWebsubFeed({
       websubState: 'active',
@@ -177,6 +195,56 @@ describe('content distribution (POST)', () => {
     const res = await push(body, { 'x-hub-signature': signed(body) });
     expect(res.statusCode).toBe(200);
     expect((await feedRow(feed.id)).lastFetchedAt).toBeNull();
+  });
+});
+
+describe('callback rate limits', () => {
+  const max = WEBSUB_CALLBACK_RATE_LIMIT.max;
+
+  test('valid verification GET requests still work in a burst', async () => {
+    await seedWebsubFeed();
+    for (let i = 0; i < 20; i++) {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/api/websub/callback/${TOKEN}?${new URLSearchParams({
+          'hub.mode': 'subscribe',
+          'hub.topic': TOPIC,
+          'hub.challenge': 'burst',
+        })}`,
+        remoteAddress: '198.51.100.10',
+      });
+      expect(res.statusCode).toBe(200);
+    }
+  });
+
+  test('too many invalid GET requests get 429', async () => {
+    let last = 0;
+    for (let i = 0; i < max + 1; i++) {
+      const res = await app.inject({
+        method: 'GET',
+        url: '/api/websub/callback/bad?hub.mode=subscribe&hub.topic=x&hub.challenge=y',
+        remoteAddress: '198.51.100.11',
+      });
+      if (i === 0) expect(res.statusCode).toBe(404);
+      last = res.statusCode;
+    }
+    expect(last).toBe(429);
+  });
+
+  test('too many invalid POST requests get 429', async () => {
+    let last = 0;
+    for (let i = 0; i < max + 1; i++) {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/websub/callback/bad',
+        headers: { 'content-type': 'application/rss+xml' },
+        payload: 'x',
+        remoteAddress: '198.51.100.12',
+      });
+      if (i === 0) expect(res.statusCode).toBe(410);
+      last = res.statusCode;
+    }
+    expect(last).toBe(429);
   });
 });
 
