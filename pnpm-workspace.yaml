@@ -32,6 +32,8 @@ minimumReleaseAgeExclude:
   - turbo@2.10.6
   - esbuild@0.24.3 || 0.28.1
   - brace-expansion@5.0.8
+  - '@isaacs/nonrecursive-glob-match@1.1.13'
+  - minimatch@11.0.26
 
 overrides:
   brace-expansion@<=5.0.7: ^5.0.8
@@ -46,3 +48,10 @@ overrides:
   # GHSA-rj75-hqrm-r3gf: @tailwindcss/typography pins 6.0.10 exactly. The fix
   # is in the same major version, and it only parses our own CSS at build time.
   '@tailwindcss/typography>postcss-selector-parser': ^7.0.0
+  # HTML parsing and sanitization dependencies (untrusted feed/article HTML).
+  domutils@<4.1.0: ^4.1.2
+  # @fastify/static's static-file path glob and its matcher.
+  glob@>=14.0.0 <14.0.6: ^14.0.9
+  minimatch@>=11.0.0 <11.0.8: ^11.0.26
+  # Fastify plugin version checks.
+  semver@>=7.0.0 <7.8.6: ^7.8.6
