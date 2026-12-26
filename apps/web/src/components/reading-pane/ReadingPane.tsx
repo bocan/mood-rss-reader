@@ -80,7 +80,8 @@ export function ReadingPane({
   const needsReadable = view === 'simplified' && !!article && article.readableFetchedAt === null;
   const readableQuery = useQuery({
     queryKey: ['article', articleId, 'readable'],
-    queryFn: () => api<ArticleDetail>(`/articles/${articleId}/readable`),
+    queryFn: () =>
+      api<ArticleDetail>(`/articles/${articleId}/readable`, { method: 'POST', body: {} }),
     enabled: needsReadable,
     staleTime: Infinity,
     // A request the browser dropped (wake from sleep, network change) is tried
@@ -96,7 +97,11 @@ export function ReadingPane({
   const refresh = useMutation({
     // The Extracted view shows its own "could not extract" state.
     meta: { inlineError: true },
-    mutationFn: () => api<ArticleDetail>(`/articles/${articleId}/readable?refresh=true`),
+    mutationFn: () =>
+      api<ArticleDetail>(`/articles/${articleId}/readable`, {
+        method: 'POST',
+        body: { refresh: true },
+      }),
     onSuccess: (data) => queryClient.setQueryData(['article', articleId], data),
   });
 
@@ -500,7 +505,8 @@ function WebView({
   // not held up. No answer (an error, offline): the frame stays, as before.
   const embed = useQuery({
     queryKey: ['embeddable', article.id],
-    queryFn: () => api<ArticleEmbeddable>(`/articles/${article.id}/embeddable`),
+    queryFn: () =>
+      api<ArticleEmbeddable>(`/articles/${article.id}/embeddable`, { method: 'POST', body: {} }),
     enabled: online && !!article.url,
     staleTime: 10 * 60 * 1000,
     retry: false,

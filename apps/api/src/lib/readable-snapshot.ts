@@ -14,7 +14,7 @@ const inflight = new Map<string, Promise<ReadableSnapshot | null>>();
 
 /**
  * Make sure the article has a readable snapshot (SPEC-024), the one path for
- * both the Extracted view (`GET /articles/:id/readable`) and the capture on
+ * both the Extracted view (`POST /articles/:id/readable`) and the capture on
  * star or share, so the two cannot drift.
  *
  * - An attempt already made (`readableFetchedAt` set, whether it worked or

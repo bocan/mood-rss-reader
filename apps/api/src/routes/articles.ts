@@ -355,30 +355,31 @@ export async function articleRoutes(app: FastifyInstance): Promise<void> {
     return detail;
   });
 
-  // Read-through cache for the Simplified view. Extraction runs only here, only
-  // on a cache miss (or ?refresh=true), and only for an article the user can open.
+  // Pure read of the Simplified view cache. It never fetches or writes, so a
+  // GET navigation cannot trigger extraction; the SPA and offline cache can
+  // read the saved snapshot safely.
   app.get('/articles/:id/readable', auth, async (request, reply) => {
     const { id } = request.params as { id: string };
-    const query = readableQuerySchema.parse(request.query);
-
     const detail = await loadArticleDetail(request.user!.id, id);
     if (!detail) return reply.code(404).send(notFound);
+    return detail;
+  });
 
-    // Cache hit: an attempt already ran. Do not re-fetch (even if it failed).
-    if (!query.refresh && detail.readableFetchedAt !== null) {
-      return detail;
-    }
-    // The same capture as on star (SPEC-024). With no source URL it stamps the
-    // attempt, so the view shows its fallback instead of hanging.
-    const snapshot = await ensureReadableSnapshot(id, { force: query.refresh });
+  // Extract the Simplified view snapshot, or force a refresh. This is a POST
+  // because it fetches the external page and writes the snapshot.
+  app.post('/articles/:id/readable', auth, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const input = readableQuerySchema.parse(request.body ?? {});
+    const detail = await loadArticleDetail(request.user!.id, id);
+    if (!detail) return reply.code(404).send(notFound);
+    const snapshot = await ensureReadableSnapshot(id, { force: input.refresh ?? false });
     return { ...detail, ...snapshot };
   });
 
   // For the Web view: may the article's own page show in a frame here? Many
   // sites forbid it with a response header, and the browser then shows an
-  // empty frame with no reason. The origin comes from APP_ORIGIN, never from
-  // request Host or forwarding headers.
-  app.get('/articles/:id/embeddable', auth, async (request, reply) => {
+  // empty frame with no reason. POST because it performs an outbound request.
+  app.post('/articles/:id/embeddable', auth, async (request, reply) => {
     const { id } = request.params as { id: string };
     const detail = await loadArticleDetail(request.user!.id, id);
     if (!detail) return reply.code(404).send(notFound);

@@ -96,7 +96,7 @@ export const importOpmlResultSchema = z.object({
 });
 export type ImportOpmlResult = z.infer<typeof importOpmlResultSchema>;
 
-/** Query for GET /feeds/discover. */
+/** Body for POST /feeds/discover. */
 export const discoverFeedsQuerySchema = z.object({ url: z.url() });
 export type DiscoverFeedsQuery = z.infer<typeof discoverFeedsQuerySchema>;
 
@@ -107,7 +107,7 @@ export const feedCandidateSchema = z.object({
 });
 export type FeedCandidate = z.infer<typeof feedCandidateSchema>;
 
-/** Response body for GET /feeds/discover. */
+/** Response body for POST /feeds/discover. */
 export const discoverFeedsResponseSchema = z.object({
   candidates: z.array(feedCandidateSchema),
 });

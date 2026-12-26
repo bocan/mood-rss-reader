@@ -150,9 +150,10 @@ export async function feedRoutes(app: FastifyInstance): Promise<void> {
     return (await subscriptionRow(id, userId))!;
   });
 
-  // Discover feed candidates for a URL (feed or homepage). Writes nothing.
-  app.get('/feeds/discover', auth, async (request) => {
-    const { url } = discoverFeedsQuerySchema.parse(request.query);
+  // Discover feed candidates for a URL (feed or homepage). POST because it
+  // performs outbound requests; it writes no database rows.
+  app.post('/feeds/discover', auth, async (request) => {
+    const { url } = discoverFeedsQuerySchema.parse(request.body);
     const candidates = await discoverFeedCandidates(url);
     return { candidates };
   });
