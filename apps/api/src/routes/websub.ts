@@ -1,9 +1,14 @@
 import { eq } from 'drizzle-orm';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { db } from '../db/index.js';
 import { feeds } from '../db/schema.js';
-import { feedArticleRows, parseFeedString, storeNewArticles } from '../lib/feed-fetch.js';
+import {
+  feedArticleRows,
+  parseFeedString,
+  storeNewArticles,
+  type FeedRow,
+} from '../lib/feed-fetch.js';
 import { verifySignature } from '../lib/websub.js';
 
 /**
@@ -20,9 +25,32 @@ const verifyQuerySchema = z.object({
   'hub.lease_seconds': z.coerce.number().int().positive().optional(),
 });
 
+export const WEBSUB_BODY_LIMIT_BYTES = 5 * 1024 * 1024;
+// Explicit per-IP limit: big hubs can burst, but callbacks still stay capped
+// without sharing the global route budget.
+export const WEBSUB_CALLBACK_RATE_LIMIT = { max: 300, timeWindow: '1 minute' } as const;
+// Tokens are randomBytes(16).toString('hex'). Reject anything else before a
+// database lookup or body read.
+const CALLBACK_TOKEN_RE = /^[0-9a-f]{32}$/;
+const callbackFeeds = new WeakMap<FastifyRequest, FeedRow>();
+
 async function feedByToken(token: string) {
   const [row] = await db.select().from(feeds).where(eq(feeds.websubCallbackToken, token)).limit(1);
   return row ?? null;
+}
+
+async function resolveCallbackFeed(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  missingStatus: 404 | 410,
+) {
+  const token = (request.params as { token?: string }).token;
+  if (!token || !CALLBACK_TOKEN_RE.test(token)) {
+    return reply.code(missingStatus).send();
+  }
+  const feed = await feedByToken(token);
+  if (!feed) return reply.code(missingStatus).send();
+  callbackFeeds.set(request, feed);
 }
 
 export async function websubRoutes(app: FastifyInstance): Promise<void> {
@@ -35,19 +63,21 @@ export async function websubRoutes(app: FastifyInstance): Promise<void> {
       'text/xml',
       'application/rdf+xml',
     ],
-    { parseAs: 'buffer', bodyLimit: 5 * 1024 * 1024 },
+    { parseAs: 'buffer', bodyLimit: WEBSUB_BODY_LIMIT_BYTES },
     (_req, body, done) => done(null, body),
   );
 
-  // Subscription verification (GET with hub.* query params). Big hubs can
-  // burst; keep these off the global per-IP rate-limit budget.
+  // Subscription verification (GET with hub.* query params).
   app.get<{ Params: { token: string } }>(
     '/websub/callback/:token',
-    { config: { rateLimit: false } },
+    {
+      config: { rateLimit: WEBSUB_CALLBACK_RATE_LIMIT },
+      preHandler: (request, reply) => resolveCallbackFeed(request, reply, 404),
+    },
     async (request, reply) => {
-      const query = verifyQuerySchema.parse(request.query);
-      const feed = await feedByToken(request.params.token);
+      const feed = callbackFeeds.get(request);
       if (!feed) return reply.code(404).send();
+      const query = verifyQuerySchema.parse(request.query);
 
       const mode = query['hub.mode'];
       if (mode === 'denied') {
@@ -89,9 +119,14 @@ export async function websubRoutes(app: FastifyInstance): Promise<void> {
   // Content distribution (W3C WebSub 7): the hub POSTs the feed document.
   app.post<{ Params: { token: string } }>(
     '/websub/callback/:token',
-    { config: { rateLimit: false } },
+    {
+      config: { rateLimit: WEBSUB_CALLBACK_RATE_LIMIT },
+      // Runs after the rate limit and before the content-type parser, so an
+      // unknown token never reads or buffers the request body.
+      preParsing: (request, reply) => resolveCallbackFeed(request, reply, 410),
+    },
     async (request, reply) => {
-      const feed = await feedByToken(request.params.token);
+      const feed = callbackFeeds.get(request);
       // 410 tells the hub the subscription is gone for good (deleted feed).
       if (!feed) return reply.code(410).send();
 
