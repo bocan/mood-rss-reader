@@ -119,6 +119,61 @@ test('old articles go; starred, shared and recently fetched ones stay', async ()
   expect(states).toEqual([]);
 });
 
+test('a star committed while prune waits on the article lock keeps the article', async () => {
+  await setRetention(30);
+  const feed = await busyFeed();
+  const user = await seedUser();
+  const article = await seedArticle(feed.id, old);
+
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let signalLock: () => void = () => {};
+  const lockHeld = new Promise<void>((resolve) => {
+    signalLock = resolve;
+  });
+
+  const holder = db.transaction(async (tx) => {
+    await tx
+      .select({ id: articles.id })
+      .from(articles)
+      .where(eq(articles.id, article.id))
+      .for('key share');
+    signalLock();
+    await gate;
+    await tx.insert(articleStates).values({
+      userId: user.id,
+      articleId: article.id,
+      starred: true,
+      starredAt: new Date(),
+    });
+  });
+  await lockHeld;
+
+  const pruning = pruneOldArticles();
+  // Wait until prune is blocked on the article lock held by the state write.
+  await vi.waitFor(
+    async () => {
+      const [row] = await db.execute<{ count: number }>(
+        sql`select count(*)::int as count from pg_locks where not granted`,
+      );
+      expect(row?.count ?? 0).toBeGreaterThan(0);
+    },
+    { timeout: 3000, interval: 20 },
+  );
+
+  release();
+  await holder;
+  expect(await pruning).toBe(0);
+  expect(await ids(feed.id)).toContain(article.id);
+  const [state] = await db
+    .select({ starred: articleStates.starred })
+    .from(articleStates)
+    .where(eq(articleStates.articleId, article.id));
+  expect(state?.starred).toBe(true);
+});
+
 test('an undated article goes by its fetch date', async () => {
   await setRetention(30);
   const feed = await busyFeed();
