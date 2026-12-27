@@ -1,7 +1,8 @@
-import { and, count, eq, exists, ne, notExists, or, sql } from 'drizzle-orm';
+import { and, count, eq, exists, ne, or, sql } from 'drizzle-orm';
 import { db, type Database } from '../db/index.js';
 import { feeds, subscriptions } from '../db/schema.js';
 import { env } from '../env.js';
+import { deleteFeedIfUnused } from './feed-cleanup.js';
 import type { Tx } from './ordering.js';
 
 export const TOO_MANY_SUBSCRIPTIONS = 'too_many_subscriptions';
@@ -140,20 +141,10 @@ export async function withUserQuota<T>(userId: string, run: (tx: Tx) => Promise<
 }
 
 /**
- * Delete a feed row that a request just made and then could not use, unless
- * somebody subscribed to it in the meantime. Only for a row the same request
- * created: the delete cascades to the feed's articles, stars and shares.
+ * Delete a feed row that a request just made and then could not use. Reuses
+ * the safe cleanup check: keep the row when any subscription, retained star
+ * or share, rule, or saved search still refers to it.
  */
 export async function dropNewFeedIfUnused(feedId: string): Promise<void> {
-  await db.delete(feeds).where(
-    and(
-      eq(feeds.id, feedId),
-      notExists(
-        db
-          .select({ one: sql`1` })
-          .from(subscriptions)
-          .where(eq(subscriptions.feedId, feeds.id)),
-      ),
-    ),
-  );
+  await deleteFeedIfUnused(feedId);
 }
