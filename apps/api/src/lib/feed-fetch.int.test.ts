@@ -69,6 +69,67 @@ test('concurrent fetches of one feed share one outbound request', async () => {
   expect(await db.select().from(articles).where(eq(articles.feedId, feed.id))).toHaveLength(1);
 });
 
+test('a hub or topic change clears the WebSub credentials and lease', async () => {
+  const oldTopic = 'https://blog.example/old-feed.xml';
+  const feed = await seedFeed({
+    feedUrl: 'https://blog.example/feed.xml',
+    websubHubUrl: 'https://old-hub.example/',
+    websubTopicUrl: oldTopic,
+    websubSecret: 'old-secret',
+    websubCallbackToken: 'old-token',
+    websubState: 'active',
+    websubLeaseExpiresAt: new Date(Date.now() + 86_400_000),
+    faviconUrl: 'https://x.example/favicon.ico',
+  });
+  responses.set(feed.feedUrl, {
+    statusCode: 200,
+    headers: { link: '<https://new-hub.example/>; rel="hub"' },
+    body:
+      '<?xml version="1.0"?><rss version="2.0"><channel><title>Moved</title>' +
+      '<item><title>One</title><guid>g1</guid></item></channel></rss>',
+  });
+
+  await fetchAndStoreFeed(feed);
+
+  expect(await reload(feed.id)).toMatchObject({
+    websubHubUrl: 'https://new-hub.example/',
+    websubTopicUrl: feed.feedUrl,
+    websubSecret: null,
+    websubCallbackToken: null,
+    websubState: 'inactive',
+    websubLeaseExpiresAt: null,
+  });
+});
+
+test('removing the hub also clears the WebSub credentials', async () => {
+  const feed = await seedFeed({
+    websubHubUrl: 'https://old-hub.example/',
+    websubTopicUrl: 'https://blog.example/feed.xml',
+    websubSecret: 'old-secret',
+    websubCallbackToken: 'old-token',
+    websubState: 'active',
+    websubLeaseExpiresAt: new Date(Date.now() + 86_400_000),
+    faviconUrl: 'https://x.example/favicon.ico',
+  });
+  responses.set(feed.feedUrl, {
+    statusCode: 200,
+    body:
+      '<?xml version="1.0"?><rss version="2.0"><channel><title>No hub</title>' +
+      '<item><title>One</title><guid>g1</guid></item></channel></rss>',
+  });
+
+  await fetchAndStoreFeed(feed);
+
+  expect(await reload(feed.id)).toMatchObject({
+    websubHubUrl: null,
+    websubTopicUrl: null,
+    websubSecret: null,
+    websubCallbackToken: null,
+    websubState: 'inactive',
+    websubLeaseExpiresAt: null,
+  });
+});
+
 test('records a fetch failure on the feed row', async () => {
   const feed = await seedFeed({ faviconUrl: 'https://x.example/favicon.ico' });
 

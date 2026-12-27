@@ -169,8 +169,9 @@ export async function subscribeToHub(feed: FeedRow): Promise<void> {
 
   let { websubSecret: secret, websubCallbackToken: token } = feed;
   if (!secret || !token) {
-    secret = secret ?? randomBytes(24).toString('hex');
-    token = token ?? randomBytes(16).toString('hex');
+    // Rotate both values together so a stale half never survives a renewal.
+    secret = randomBytes(24).toString('hex');
+    token = randomBytes(16).toString('hex');
     await db
       .update(feeds)
       .set({ websubSecret: secret, websubCallbackToken: token })

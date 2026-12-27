@@ -73,6 +73,22 @@ test('clears an active subscription, and the feed subscribes again with new valu
   );
 });
 
+test('rotates both credentials when only one is missing', async () => {
+  env.PUBLIC_URL = 'https://reader.example';
+  const feed = await seedFeed({
+    ...websub,
+    websubSecret: null,
+    websubState: 'inactive',
+  });
+
+  await subscribeToHub(feed);
+
+  const renewed = await reload(feed.id);
+  expect(renewed.websubSecret).toMatch(/^[0-9a-f]{48}$/);
+  expect(renewed.websubCallbackToken).toMatch(/^[0-9a-f]{32}$/);
+  expect(renewed.websubCallbackToken).not.toBe(websub.websubCallbackToken);
+});
+
 test('keeps a denied feed denied and leaves feeds without WebSub alone', async () => {
   const denied = await seedFeed({ ...websub, websubState: 'denied' });
   const plain = await seedFeed({ title: 'Plain' });
