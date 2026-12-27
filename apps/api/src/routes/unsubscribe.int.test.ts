@@ -1,9 +1,9 @@
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest';
 import { buildApp } from '../app.js';
 import { db } from '../db/index.js';
-import { feeds } from '../db/schema.js';
+import { articleStates, feeds, filterRules } from '../db/schema.js';
 import {
   loginAs,
   resetDb,
@@ -136,6 +136,46 @@ test('restore brings back the folder, title, place, and settings', async () => {
 
   const order = (await get(cookie, '/feeds')).json().items.map((s: { feedId: string }) => s.feedId);
   expect(order).toEqual([a.id, b.id, c.id]);
+});
+
+test('restore applies filter rules to articles stored while unsubscribed', async () => {
+  const user = await seedUser();
+  const feed = await seedFeed();
+  const sub = await seedSubscription(user.id, feed.id);
+  await db.insert(filterRules).values({
+    userId: user.id,
+    feedId: feed.id,
+    field: 'title',
+    phrase: 'sponsored',
+    action: 'markRead',
+  });
+  const cookie = await loginAs(user);
+  await unsubscribe(cookie, sub.id);
+  const matching = await seedArticle(feed.id, { title: 'Sponsored post' });
+  const other = await seedArticle(feed.id, { title: 'Real post' });
+
+  const res = await restore(cookie, {
+    feedId: feed.id,
+    folderId: null,
+    title: null,
+    position: 0,
+    viewMode: null,
+    articleView: null,
+    hideFromAll: false,
+    inBlogroll: true,
+    attention: 'normal',
+  });
+  expect(res.statusCode).toBe(201);
+
+  const stateOf = async (articleId: string) =>
+    (
+      await db
+        .select()
+        .from(articleStates)
+        .where(and(eq(articleStates.userId, user.id), eq(articleStates.articleId, articleId)))
+    )[0] ?? null;
+  expect(await stateOf(matching.id)).toMatchObject({ read: true, starred: false });
+  expect(await stateOf(other.id)).toBeNull();
 });
 
 test('restore puts a feed at the root when its folder is gone', async () => {
