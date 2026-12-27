@@ -155,6 +155,37 @@ describe('content distribution (POST)', () => {
     expect(row.failureCount).toBe(0);
   });
 
+  test('a push with a malformed Atom date still stores its entries', async () => {
+    const feed = await seedWebsubFeed({ websubState: 'active' });
+    const atom = `<?xml version="1.0"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Pushed Atom</title>
+  <link href="https://blog.example"/>
+  <updated>2026-01-04T00:00:00Z</updated>
+  <entry>
+    <id>tag:blog.example,1</id>
+    <title>Bad date</title>
+    <link href="https://blog.example/1"/>
+    <published>not-a-date</published>
+    <content>one</content>
+  </entry>
+  <entry>
+    <id>tag:blog.example,2</id>
+    <title>Good</title>
+    <link href="https://blog.example/2"/>
+    <published>2026-01-01T12:00:00Z</published>
+    <content>two</content>
+  </entry>
+</feed>`;
+    const res = await push(atom, { 'x-hub-signature': signed(atom) });
+    expect(res.statusCode).toBe(200);
+
+    const stored = await db.select().from(articles).where(eq(articles.feedId, feed.id));
+    expect(stored.map((a) => a.title).sort()).toEqual(['Bad date', 'Good']);
+    const row = await feedRow(feed.id);
+    expect(row.lastFetchedAt).not.toBeNull();
+  });
+
   test('a missing or invalid signature is acknowledged but ignored', async () => {
     const feed = await seedWebsubFeed({ websubState: 'active' });
     const cases: Record<string, string>[] = [{}, { 'x-hub-signature': 'sha256=' + '0'.repeat(64) }];
