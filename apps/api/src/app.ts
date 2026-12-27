@@ -99,7 +99,7 @@ export async function buildApp(): Promise<FastifyInstance> {
     origin: appOrigin,
     credentials: true,
   });
-  await app.register(cookie, { secret: env.SESSION_SECRET });
+  await app.register(cookie);
   await app.register(rateLimit, {
     max: 300,
     timeWindow: '1 minute',

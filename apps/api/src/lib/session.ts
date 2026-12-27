@@ -1,5 +1,5 @@
-import { randomBytes } from 'node:crypto';
-import { eq } from 'drizzle-orm';
+import { createHash, randomBytes } from 'node:crypto';
+import { eq, lt } from 'drizzle-orm';
 import type { PublicUser } from '@rss/shared';
 import { db } from '../db/index.js';
 import { sessions, users } from '../db/schema.js';
@@ -15,10 +15,15 @@ function expiryDate(): Date {
   return new Date(Date.now() + env.SESSION_TTL_DAYS * 24 * 60 * 60 * 1000);
 }
 
+/** Session rows hold only this hash, never the bearer token itself. */
+export function hashSessionToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
+}
+
 export async function createSession(userId: string): Promise<{ token: string; expiresAt: Date }> {
   const token = newToken();
   const expiresAt = expiryDate();
-  await db.insert(sessions).values({ id: token, userId, expiresAt });
+  await db.insert(sessions).values({ id: hashSessionToken(token), userId, expiresAt });
   return { token, expiresAt };
 }
 
@@ -39,7 +44,7 @@ export async function resolveSession(token: string | undefined): Promise<PublicU
     })
     .from(sessions)
     .innerJoin(users, eq(sessions.userId, users.id))
-    .where(eq(sessions.id, token))
+    .where(eq(sessions.id, hashSessionToken(token)))
     .limit(1);
 
   const record = row[0];
@@ -64,5 +69,14 @@ export async function resolveSession(token: string | undefined): Promise<PublicU
 }
 
 export async function destroySession(token: string): Promise<void> {
-  await db.delete(sessions).where(eq(sessions.id, token));
+  await db.delete(sessions).where(eq(sessions.id, hashSessionToken(token)));
+}
+
+/** Delete sessions whose expiry has passed; returns how many rows went. */
+export async function deleteExpiredSessions(): Promise<number> {
+  const deleted = await db
+    .delete(sessions)
+    .where(lt(sessions.expiresAt, new Date()))
+    .returning({ id: sessions.id });
+  return deleted.length;
 }
