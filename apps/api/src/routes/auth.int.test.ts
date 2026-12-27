@@ -78,6 +78,28 @@ test('duplicate email or username returns 409', async () => {
   expect(dup.statusCode).toBe(409);
 });
 
+test('closed mode rejects existing and new accounts identically', async () => {
+  await register();
+  await setMode('closed');
+
+  const existing = await register();
+  const fresh = await register({ email: 'b@example.com', username: 'bob' });
+  expect(existing.statusCode).toBe(403);
+  expect(fresh.statusCode).toBe(403);
+  expect(existing.json()).toEqual(fresh.json());
+});
+
+test('invite mode without a valid invite rejects existing and new accounts identically', async () => {
+  await register();
+  await setMode('invite');
+
+  const existing = await register();
+  const fresh = await register({ email: 'b@example.com', username: 'bob' });
+  expect(existing.statusCode).toBe(403);
+  expect(fresh.statusCode).toBe(403);
+  expect(existing.json()).toEqual(fresh.json());
+});
+
 test('login by email and by username, then /auth/me reflects the session', async () => {
   await register();
   for (const identifier of ['a@example.com', 'alice']) {

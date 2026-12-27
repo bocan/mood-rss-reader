@@ -93,13 +93,6 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
         created = await db.transaction(async (tx) => {
           await lockUserRoles(tx);
 
-          const clash = await tx
-            .select({ id: users.id })
-            .from(users)
-            .where(or(eq(users.email, input.email), eq(users.username, input.username)))
-            .limit(1);
-          if (clash.length > 0) throw new RegistrationConflictError();
-
           const counted = await tx.select({ value: count() }).from(users);
           const isFirstUser = (counted[0]?.value ?? 0) === 0;
 
@@ -133,6 +126,15 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
               inviteToRedeem = { id: invite.id };
             }
           }
+
+          // Check duplicates only after the mode and invite are accepted, so
+          // closed and invite-only instances do not reveal existing accounts.
+          const clash = await tx
+            .select({ id: users.id })
+            .from(users)
+            .where(or(eq(users.email, input.email), eq(users.username, input.username)))
+            .limit(1);
+          if (clash.length > 0) throw new RegistrationConflictError();
 
           const [row] = await tx
             .insert(users)
