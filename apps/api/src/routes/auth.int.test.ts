@@ -379,6 +379,25 @@ test('PATCH /auth/me re-saving your own email succeeds', async () => {
   expect((await patchMe(cookie, { email: 'a@example.com' })).statusCode).toBe(200);
 });
 
+test('PATCH /auth/me rejects an email longer than 254 characters', async () => {
+  const { cookie } = await registerAlice();
+  const long = `${'a'.repeat(250)}@example.com`;
+  expect((await patchMe(cookie, { email: long })).statusCode).toBe(400);
+});
+
+test('concurrent PATCH /auth/me updates to one email yield 200 and 409', async () => {
+  const first = await register();
+  const second = await register({ email: 'b@example.com', username: 'bob', displayName: 'Bob' });
+  const cookie = (res: typeof first) =>
+    `rss_session=${res.cookies.find((c) => c.name === 'rss_session')!.value}`;
+
+  const [a, b] = await Promise.all([
+    patchMe(cookie(first), { email: 'same@example.com' }),
+    patchMe(cookie(second), { email: 'same@example.com' }),
+  ]);
+  expect([a.statusCode, b.statusCode].sort()).toEqual([200, 409]);
+});
+
 test('PATCH /auth/me with an empty body is 400, and anonymous is 401', async () => {
   const { cookie } = await registerAlice();
   expect((await patchMe(cookie, {})).statusCode).toBe(400);

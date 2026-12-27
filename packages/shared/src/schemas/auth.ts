@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /** Emails are stored, compared, and returned in trimmed lowercase. */
-export const normalizedEmailSchema = z.string().trim().toLowerCase().pipe(z.email());
+export const normalizedEmailSchema = z.string().trim().toLowerCase().max(254).pipe(z.email());
 
 /** Usernames are stored in trimmed lowercase so the unique index is case-insensitive. */
 const usernameSchema = z

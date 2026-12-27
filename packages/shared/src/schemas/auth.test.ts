@@ -62,6 +62,11 @@ describe('updateAccountSchema', () => {
   test('rejects a malformed email', () => {
     expect(updateAccountSchema.safeParse({ email: 'not-an-email' }).success).toBe(false);
   });
+
+  test('rejects an email longer than 254 characters', () => {
+    const long = `${'a'.repeat(250)}@example.com`;
+    expect(updateAccountSchema.safeParse({ email: long }).success).toBe(false);
+  });
 });
 
 describe('changePasswordSchema', () => {
