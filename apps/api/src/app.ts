@@ -128,6 +128,12 @@ export async function buildApp(): Promise<FastifyInstance> {
     }
   });
 
+  // API responses are user-specific. The browser HTTP cache must not store
+  // them; the service worker keeps only an explicit offline-reading allowlist.
+  app.addHook('onRequest', async (request, reply) => {
+    if (request.url.startsWith('/api/')) reply.header('cache-control', 'no-store');
+  });
+
   registerAuth(app);
 
   // Uniform error shape. Zod validation failures become 400s.
