@@ -422,6 +422,44 @@ test('login rejects an oversized identifier or password with 400', async () => {
   expect(longPassword.statusCode).toBe(400);
 });
 
+test('parallel failed logins against one identifier respect the limit', async () => {
+  await register();
+  const results = await Promise.all(
+    Array.from({ length: 6 }, () =>
+      app.inject({
+        method: 'POST',
+        url: '/api/auth/login',
+        payload: { identifier: 'alice', password: 'wrongpass' },
+        remoteAddress: testIp,
+      }),
+    ),
+  );
+  const codes = results.map((r) => r.statusCode);
+  expect(codes.filter((code) => code === 401)).toHaveLength(5);
+  expect(codes.filter((code) => code === 429)).toHaveLength(1);
+});
+
+test('username and email share one account budget across IPs', async () => {
+  await register();
+  const identifiers = ['alice', 'a@example.com', 'alice', 'a@example.com', 'alice'];
+  for (const [i, identifier] of identifiers.entries()) {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { identifier, password: 'wrongpass' },
+      remoteAddress: `203.0.113.${i + 1}`,
+    });
+    expect(res.statusCode).toBe(401);
+  }
+  const blocked = await app.inject({
+    method: 'POST',
+    url: '/api/auth/login',
+    payload: { identifier: 'a@example.com', password: 'supersecret1' },
+    remoteAddress: '203.0.113.99',
+  });
+  expect(blocked.statusCode).toBe(429);
+});
+
 test('repeated failed logins from one IP hit the login rate limit before the global limit', async () => {
   let last = 0;
   for (let i = 0; i < 11; i++) {
