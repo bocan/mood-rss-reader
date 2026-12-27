@@ -282,6 +282,15 @@ export async function feedRoutes(app: FastifyInstance): Promise<void> {
           newFeedId = inserted!.id;
           await fetchAndStoreFeed(inserted!);
           feedRow = (await db.select().from(feeds).where(eq(feeds.id, inserted!.id)).limit(1))[0]!;
+          if (feedRow.lastError) {
+            // Not a valid/reachable feed: drop the row we just made and reject.
+            await dropNewFeedIfUnused(newFeedId);
+            return reply.code(422).send({
+              error: 'invalid_feed',
+              message: `Could not fetch a valid feed at that URL: ${feedRow.lastError}`,
+              statusCode: 422,
+            });
+          }
         }
       }
 
