@@ -25,8 +25,39 @@ import { discoverWebSubLinks, unsubscribeFromHub } from './websub.js';
 export type FeedRow = typeof feeds.$inferSelect;
 type NewArticleInsert = typeof articles.$inferInsert;
 
+function hasValidDate(value: unknown): boolean {
+  return typeof value === 'string' && !Number.isNaN(new Date(value).getTime());
+}
+
+/**
+ * rss-parser 3.13.0 calls `new Date(entry.published[0]).toISOString()` for
+ * Atom entries without a guard, so one malformed date throws "Invalid time
+ * value" and rejects the whole feed. Drop only the invalid date before the
+ * original item parser runs; the item is still stored (without a date, or with
+ * its valid updated date as fallback).
+ */
+function createFeedParser(): Parser {
+  const p = new Parser({ timeout: 15_000 });
+  const atom = p as unknown as {
+    parseItemAtom(entry: Record<string, unknown>): unknown;
+  };
+  const parseItemAtom = atom.parseItemAtom.bind(p);
+  atom.parseItemAtom = (entry) => {
+    let next = entry;
+    for (const field of ['published', 'updated'] as const) {
+      const values = entry[field];
+      if (Array.isArray(values) && values.length > 0 && !hasValidDate(values[0])) {
+        if (next === entry) next = { ...entry };
+        delete next[field];
+      }
+    }
+    return parseItemAtom(next);
+  };
+  return p;
+}
+
 // Single shared parser instance (used here and, indirectly, by the worker).
-const parser = new Parser({ timeout: 15_000 });
+const parser = createFeedParser();
 type ParsedFeed = Awaited<ReturnType<typeof parser.parseString>>;
 
 // Bounds for untrusted fetches and stored feed data. These keep one hostile
@@ -183,7 +214,7 @@ export async function fetchAndParseFeed(
   if (res.statusCode === 304) return { status: 'not-modified' };
   if (res.statusCode >= 400) throw new Error(`HTTP ${res.statusCode}`);
 
-  const parsed = await parser.parseString(res.body);
+  const parsed = await parseFeedString(res.body);
   return {
     status: 'ok',
     parsed,
@@ -460,7 +491,7 @@ async function mapWithConcurrency<T, R>(
 
 async function parsesAsFeed(body: string): Promise<ParsedFeed | null> {
   try {
-    return await parser.parseString(body);
+    return await parseFeedString(body);
   } catch {
     return null;
   }

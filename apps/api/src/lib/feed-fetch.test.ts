@@ -706,6 +706,49 @@ describe('fetchAndParseFeed', () => {
     expect(result).toEqual({ status: 'not-modified' });
   });
 
+  test('parses an Atom feed even when one entry has a malformed date', async () => {
+    const url = 'https://site.example/atom-bad-date';
+    const atom = `<?xml version="1.0"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Bad dates</title>
+  <link href="https://site.example"/>
+  <updated>2026-01-04T00:00:00Z</updated>
+  <entry>
+    <id>tag:site.example,1</id>
+    <title>Bad published</title>
+    <link href="https://site.example/1"/>
+    <published>not-a-date</published>
+    <updated>2026-01-03T00:00:00Z</updated>
+    <content>one</content>
+  </entry>
+  <entry>
+    <id>tag:site.example,2</id>
+    <title>Bad updated</title>
+    <link href="https://site.example/2"/>
+    <updated>also-bad</updated>
+    <content>two</content>
+  </entry>
+  <entry>
+    <id>tag:site.example,3</id>
+    <title>Good</title>
+    <link href="https://site.example/3"/>
+    <published>2026-01-01T12:00:00Z</published>
+    <content>three</content>
+  </entry>
+</feed>`;
+    responses.set(url, { headers: { 'content-type': 'application/atom+xml' }, body: atom });
+    const result = await fetchAndParseFeed(url);
+    expect(result.status).toBe('ok');
+    if (result.status === 'ok') {
+      expect(result.parsed.items).toHaveLength(3);
+      expect(result.parsed.items[0]!.title).toBe('Bad published');
+      expect(result.parsed.items[0]!.isoDate).toBe('2026-01-03T00:00:00.000Z');
+      expect(result.parsed.items[1]!.title).toBe('Bad updated');
+      expect(result.parsed.items[1]!.isoDate).toBeUndefined();
+      expect(result.parsed.items[2]!.isoDate).toBe('2026-01-01T12:00:00.000Z');
+    }
+  });
+
   test('parses a 200 feed and returns caching headers', async () => {
     const url = 'https://site.example/feed';
     responses.set(url, {
