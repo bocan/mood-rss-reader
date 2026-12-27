@@ -75,6 +75,21 @@ function clientFeed(feed: typeof feeds.$inferSelect) {
   };
 }
 
+async function ownsFolder(userId: string, folderId: string): Promise<boolean> {
+  const [folder] = await db
+    .select({ id: folders.id })
+    .from(folders)
+    .where(and(eq(folders.id, folderId), eq(folders.userId, userId)))
+    .limit(1);
+  return Boolean(folder);
+}
+
+const invalidFolder = {
+  error: 'invalid_folder',
+  message: 'Unknown folder',
+  statusCode: 400,
+} as const;
+
 /** The GET /feeds row shape for one subscription, including its unread count. */
 async function subscriptionRow(subscriptionId: string, userId: string) {
   const [row] = await db
@@ -164,6 +179,9 @@ export async function feedRoutes(app: FastifyInstance): Promise<void> {
   app.post('/feeds', auth, async (request, reply) => {
     const input = subscribeSchema.parse(request.body);
     const userId = request.user!.id;
+    if (input.folderId != null && !(await ownsFolder(userId, input.folderId))) {
+      return reply.code(400).send(invalidFolder);
+    }
     const quota = await subscriptionQuotaError(userId);
     if (quota) return reply.code(400).send(quota);
     // Canonical form so slash/case variants of a known feed match its row.
@@ -268,17 +286,8 @@ export async function feedRoutes(app: FastifyInstance): Promise<void> {
     }
 
     // Validate the destination folder before any write. null moves to root.
-    if (input.folderId != null) {
-      const [target] = await db
-        .select({ id: folders.id })
-        .from(folders)
-        .where(and(eq(folders.id, input.folderId), eq(folders.userId, userId)))
-        .limit(1);
-      if (!target) {
-        return reply
-          .code(400)
-          .send({ error: 'invalid_folder', message: 'Unknown folder', statusCode: 400 });
-      }
+    if (input.folderId != null && !(await ownsFolder(userId, input.folderId))) {
+      return reply.code(400).send(invalidFolder);
     }
 
     const oldFolderId = current.folderId;
