@@ -221,7 +221,7 @@ test('the counts report the server time they were taken (asOf), for fetchedBefor
   const user = await seedUser();
   const feed = await seedFeed();
   await seedSubscription(user.id, feed.id);
-  await seedArticle(feed.id, {});
+  await seedArticle(feed.id, { fetchedAt: new Date(Date.now() - 1000) });
   const cookie = await loginAs(user);
 
   const before = Date.now();
