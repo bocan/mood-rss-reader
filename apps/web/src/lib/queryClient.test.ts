@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 const toast = vi.hoisted(() => Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }));
 vi.mock('sonner', () => ({ toast }));
 
+const { onlineManager } = await import('@tanstack/react-query');
 const { ApiRequestError } = await import('./api');
 const { SESSION_KEY } = await import('./client-cache');
 const { OFFLINE_API_CACHE } = await import('./offline-cache');
@@ -65,6 +66,20 @@ function mockCacheBoundary() {
   });
   return { removeClient, deleteCache };
 }
+
+test('a non-offline app mutation fails instead of pausing offline', async () => {
+  onlineManager.setOnline(false);
+  try {
+    const mutation = queryClient.getMutationCache().build(queryClient, {
+      mutationFn: () => Promise.reject(new TypeError('Failed to fetch')),
+      meta: { errorMessage: 'Could not do that.' },
+    });
+    await expect(mutation.execute(undefined)).rejects.toThrow('Failed to fetch');
+    expect(mutation.state.isPaused).toBe(false);
+  } finally {
+    onlineManager.setOnline(true);
+  }
+});
 
 test('a 401 from a data mutation expires the session and clears cached data', async () => {
   const { removeClient, deleteCache } = mockCacheBoundary();

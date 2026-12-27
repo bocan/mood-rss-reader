@@ -49,5 +49,11 @@ export const queryClient = new QueryClient({
       },
       refetchOnWindowFocus: false,
     },
+    mutations: {
+      // Offline queueing is only for read-state mutations (SPEC-013, registered
+      // with networkMode 'online' in articles.ts). Other actions fail with
+      // their normal error feedback instead of pausing and being lost.
+      networkMode: 'always',
+    },
   },
 });

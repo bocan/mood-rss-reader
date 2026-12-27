@@ -1,5 +1,5 @@
 import type { PublicUser } from '@rss/shared';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -84,6 +84,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  onlineManager.setOnline(true);
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   Reflect.deleteProperty(window, 'caches');
@@ -138,6 +139,24 @@ describe('auth cache boundaries', () => {
     expect(qc.getQueryData(SESSION_KEY)).toBeNull();
     expectOldDataCleared();
     expect(readRememberedUser()).toBeUndefined();
+  });
+
+  test('offline logout clears local data at once and sends the server logout best effort', async () => {
+    seedOldUser();
+    onlineManager.setOnline(false);
+    fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
+    const { result } = renderHook(() => useLogout(), { wrapper });
+
+    act(() => result.current.mutate());
+    await waitFor(() => expect(qc.getQueryData(SESSION_KEY)).toBeNull());
+
+    expectOldDataCleared();
+    expect(readRememberedUser()).toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/auth/logout',
+      expect.objectContaining({ method: 'POST' }),
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
   });
 
   test('a successful session check remembers the user for offline launch', async () => {

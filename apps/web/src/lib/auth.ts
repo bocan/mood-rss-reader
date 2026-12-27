@@ -97,15 +97,29 @@ export function useChangePassword() {
   });
 }
 
+export const LOGOUT_MUTATION_KEY = ['logout'] as const;
+
 export function useLogout() {
   const qc = useQueryClient();
   return useMutation({
+    mutationKey: LOGOUT_MUTATION_KEY,
     meta: { errorMessage: 'Could not sign out.' },
-    mutationFn: () => api<void>('/auth/logout', { method: 'POST' }),
-    onSuccess: async () => {
+    // Sign out locally even when the network is down; the server logout is
+    // attempted regardless of online state and is best effort.
+    networkMode: 'always',
+    onMutate: async () => {
       // Purge every trace of the signed-out user so nothing leaks to the next
-      // account on a shared device (SPEC-013).
-      await expireSession(qc);
+      // account on a shared device (SPEC-013). The running logout mutation is
+      // kept until it settles, then garbage-collected normally.
+      await expireSession(qc, { keepMutationKey: LOGOUT_MUTATION_KEY });
+    },
+    mutationFn: async () => {
+      try {
+        await api<void>('/auth/logout', { method: 'POST' });
+      } catch {
+        // Local sign-out already happened; the server session may remain until
+        // it expires or the next successful sign-out.
+      }
     },
   });
 }

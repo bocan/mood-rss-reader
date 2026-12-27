@@ -6,16 +6,11 @@ import {
   type Paginated,
   type UnreadCounts,
 } from '@rss/shared';
-import {
-  useMutation,
-  useQuery,
-  useQueryClient,
-  type MutateOptions,
-  type QueryClient,
-} from '@tanstack/react-query';
+import { useMutation, useQuery, type MutateOptions, type QueryClient } from '@tanstack/react-query';
 import type { ArticleListItem } from '@/hooks/use-articles';
 import { api } from './api';
 import { liveQueryOptions } from './live-refresh';
+import { MARK_READ_KEY, MARK_UNREAD_KEY, TOGGLE_STATE_KEY } from './mutation-keys';
 
 type ArticlesData = { pages: Paginated<ArticleListItem>[]; pageParams: unknown[] };
 interface FeedItem {
@@ -247,10 +242,7 @@ function settleOne(qc: QueryClient) {
   qc.invalidateQueries({ queryKey: ['articles'], refetchType: 'none' });
 }
 
-// Stable mutation keys so a rehydrated paused mutation can find its default
-// function and replay after an offline session (SPEC-013).
-export const TOGGLE_STATE_KEY = ['toggle-state'] as const;
-export const MARK_READ_KEY = ['mark-read'] as const;
+export { MARK_READ_KEY, MARK_UNREAD_KEY, TOGGLE_STATE_KEY } from './mutation-keys';
 
 type ToggleVars = {
   articleId: string;
@@ -279,6 +271,9 @@ export type MarkReadScope = {
 export function registerMutationDefaults(qc: QueryClient): void {
   qc.setMutationDefaults(TOGGLE_STATE_KEY, {
     meta: { errorMessage: 'Could not update the article.' },
+    // Only these state mutations queue offline; other actions fail with their
+    // normal error feedback instead of pausing silently (see queryClient.ts).
+    networkMode: 'online',
     mutationFn: ({ articleId, read, starred, shared, shareNote }: ToggleVars) =>
       api<void>(`/articles/${articleId}/state`, {
         method: 'PATCH',
@@ -304,6 +299,7 @@ export function registerMutationDefaults(qc: QueryClient): void {
 
   qc.setMutationDefaults(MARK_READ_KEY, {
     meta: { errorMessage: 'Could not mark the articles as read.' },
+    networkMode: 'online',
     mutationFn: (scope: MarkReadScope) =>
       api<MarkReadResult>('/articles/mark-read', { method: 'POST', body: scope }),
     onMutate: async (scope: MarkReadScope): Promise<Ctx> => {
@@ -343,6 +339,18 @@ export function registerMutationDefaults(qc: QueryClient): void {
     onSettled: (_d: unknown, _e: unknown, scope: MarkReadScope) =>
       scope.articleIds ? settleOne(qc) : reconcile(qc),
   });
+
+  qc.setMutationDefaults(MARK_UNREAD_KEY, {
+    meta: { errorMessage: 'Could not undo. The articles are still read.' },
+    networkMode: 'online',
+    mutationFn: async (articleIds: string[]) => {
+      for (let i = 0; i < articleIds.length; i += MARK_UNREAD_MAX) {
+        const batch = articleIds.slice(i, i + MARK_UNREAD_MAX);
+        await api<void>('/articles/mark-unread', { method: 'POST', body: { articleIds: batch } });
+      }
+    },
+    onSettled: () => reconcile(qc),
+  });
 }
 
 /**
@@ -379,15 +387,5 @@ export function useMarkRead() {
  * mark-read has no upper limit, so a large Undo goes in batches the API takes.
  */
 export function useMarkUnread() {
-  const qc = useQueryClient();
-  return useMutation({
-    meta: { errorMessage: 'Could not undo. The articles are still read.' },
-    mutationFn: async (articleIds: string[]) => {
-      for (let i = 0; i < articleIds.length; i += MARK_UNREAD_MAX) {
-        const batch = articleIds.slice(i, i + MARK_UNREAD_MAX);
-        await api<void>('/articles/mark-unread', { method: 'POST', body: { articleIds: batch } });
-      }
-    },
-    onSettled: () => reconcile(qc),
-  });
+  return useMutation<void, Error, string[]>({ mutationKey: MARK_UNREAD_KEY });
 }
