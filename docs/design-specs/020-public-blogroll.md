@@ -115,7 +115,8 @@ by the existing `opml.int.test.ts`).
 ### Public routes (`routes/public.ts`, extending SPEC-019's module)
 
 Both 404 unless the slug resolves to a profile with
-`blogrollEnabled = true`. Both send `cache-control: public, max-age=300`.
+`blogrollEnabled = true`. Both send `cache-control: no-store` so disabling the
+blogroll takes effect at once.
 
 1. **`GET /u/:slug/blogroll`** - server-rendered HTML via `layout()`:
    - `<h1>`: "<profile title or displayName>'s blogroll", a line of intro

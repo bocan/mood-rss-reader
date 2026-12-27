@@ -95,7 +95,9 @@ function blogrollTitle(profile: PublicProfile): string {
 const notFound = { error: 'NotFound', message: 'Not found', statusCode: 404 } as const;
 
 function cache(reply: FastifyReply): FastifyReply {
-  return reply.header('cache-control', 'public, max-age=300');
+  // Sharing, blogroll visibility, and account status can be revoked at any
+  // time. Do not let shared caches serve a copy after that.
+  return reply.header('cache-control', 'no-store');
 }
 
 /**
