@@ -249,6 +249,31 @@ test('two concurrent redemptions of one token yield exactly one success', async 
   expect(codes).toEqual([201, 403]);
 });
 
+test('ten concurrent invite registrations do not stall the connection pool', async () => {
+  const admin = await seedAdmin();
+  await setMode('invite');
+  const pendingInvites = [];
+  for (let i = 0; i < 10; i++) pendingInvites.push(await seedInvite(admin.id));
+
+  const results = await Promise.all(
+    pendingInvites.map((invite, i) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/auth/register',
+        payload: {
+          email: `pool${i}@example.com`,
+          username: `pool${i}`,
+          displayName: `Pool ${i}`,
+          password: 'supersecret1',
+          inviteToken: invite.token,
+        },
+        remoteAddress: `192.0.2.${i + 1}`,
+      }),
+    ),
+  );
+  expect(results.map((r) => r.statusCode)).toEqual(Array(10).fill(201));
+}, 15_000);
+
 // --- Disabled accounts (SPEC-012) ---------------------------------------
 
 test('a disabled user cannot log in and their session stops resolving', async () => {

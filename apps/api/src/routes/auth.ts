@@ -5,6 +5,7 @@ import {
   registerSchema,
   updateAccountSchema,
   type PublicUser,
+  type RegisterInput,
 } from '@rss/shared';
 import { and, count, eq, isNull, ne, or } from 'drizzle-orm';
 import type { CookieSerializeOptions } from '@fastify/cookie';
@@ -13,7 +14,7 @@ import { db } from '../db/index.js';
 import { invites, sessions, users } from '../db/schema.js';
 import { env, isProd } from '../env.js';
 import { inviteRedeemable, lockUserRoles } from '../lib/admin.js';
-import { getAppSettings } from '../lib/app-settings.js';
+import { getAppSettings, type SettingsReader } from '../lib/app-settings.js';
 import {
   clearAccountFailures,
   clearLoginFailures,
@@ -83,54 +84,66 @@ function hasValidSetupToken(provided: string | undefined): boolean {
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
+/**
+ * Decide the role and which invite this registration redeems. Call it with the
+ * transaction handle inside the registration transaction; the route also runs
+ * it with the pool before hashing the password to reject denied requests early.
+ */
+async function resolveRegistration(
+  reader: SettingsReader,
+  input: RegisterInput,
+): Promise<{ role: 'admin' | 'user'; inviteToRedeem: { id: string } | null }> {
+  const counted = await reader.select({ value: count() }).from(users);
+  const isFirstUser = (counted[0]?.value ?? 0) === 0;
+
+  if (isFirstUser) {
+    // Bootstrap: the very first account is always the admin, regardless of
+    // registration mode, and does not consume an invite. When SETUP_TOKEN is
+    // configured, the operator must present it to claim the admin account.
+    if (env.SETUP_TOKEN && !hasValidSetupToken(input.setupToken)) {
+      throw new SetupTokenError();
+    }
+    return { role: 'admin', inviteToRedeem: null };
+  }
+
+  const { registrationMode } = await getAppSettings(reader);
+  if (registrationMode === 'closed') {
+    throw new RegistrationDeniedError('Registration is closed');
+  }
+  if (registrationMode !== 'invite') {
+    return { role: 'user', inviteToRedeem: null };
+  }
+
+  const denied = () => new RegistrationDeniedError('A valid invite is required');
+  if (!input.inviteToken) throw denied();
+  const [invite] = await reader
+    .select()
+    .from(invites)
+    .where(eq(invites.token, input.inviteToken))
+    .limit(1);
+  if (!invite || !inviteRedeemable(invite, input.email, new Date())) throw denied();
+  return { role: invite.role, inviteToRedeem: { id: invite.id } };
+}
+
 export async function authRoutes(app: FastifyInstance): Promise<void> {
   app.post(
     '/auth/register',
     { config: { rateLimit: AUTH_RATE_LIMITS.register } },
     async (request, reply) => {
       const input = registerSchema.parse(request.body);
-      const passwordHash = await hashPassword(input.password);
 
       // Insert the user and redeem the invite atomically. The role lock makes
       // first-user bootstrap and invite redemption safe under concurrency.
       let created: typeof users.$inferSelect;
       try {
+        // Reject denied requests before the expensive password hash. The
+        // transaction repeats these checks under the role lock as the authority.
+        await resolveRegistration(db, input);
+        const passwordHash = await hashPassword(input.password);
+
         created = await db.transaction(async (tx) => {
           await lockUserRoles(tx);
-
-          const counted = await tx.select({ value: count() }).from(users);
-          const isFirstUser = (counted[0]?.value ?? 0) === 0;
-
-          // Decide the role and which invite (if any) this registration redeems.
-          let role: 'admin' | 'user' = 'user';
-          let inviteToRedeem: { id: string } | null = null;
-
-          if (isFirstUser) {
-            // Bootstrap: the very first account is always the admin, regardless of
-            // registration mode, and does not consume an invite. When SETUP_TOKEN is
-            // configured, the operator must present it to claim the admin account.
-            if (env.SETUP_TOKEN && !hasValidSetupToken(input.setupToken)) {
-              throw new SetupTokenError();
-            }
-            role = 'admin';
-          } else {
-            const { registrationMode } = await getAppSettings();
-            if (registrationMode === 'closed') {
-              throw new RegistrationDeniedError('Registration is closed');
-            }
-            if (registrationMode === 'invite') {
-              const denied = () => new RegistrationDeniedError('A valid invite is required');
-              if (!input.inviteToken) throw denied();
-              const [invite] = await tx
-                .select()
-                .from(invites)
-                .where(eq(invites.token, input.inviteToken))
-                .limit(1);
-              if (!invite || !inviteRedeemable(invite, input.email, new Date())) throw denied();
-              role = invite.role;
-              inviteToRedeem = { id: invite.id };
-            }
-          }
+          const { role, inviteToRedeem } = await resolveRegistration(tx, input);
 
           // Check duplicates only after the mode and invite are accepted, so
           // closed and invite-only instances do not reveal existing accounts.
