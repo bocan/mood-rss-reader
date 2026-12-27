@@ -1,5 +1,6 @@
-import { sql } from 'drizzle-orm';
+import { and, eq, inArray, notExists, or, sql } from 'drizzle-orm';
 import { db } from '../db/index.js';
+import { articleStates, articles } from '../db/schema.js';
 import { getAppSettings } from '../lib/app-settings.js';
 
 /** Each feed's newest articles, by date, are never pruned, however old. */
@@ -30,31 +31,77 @@ export const PRUNE_EVERY_MS = 24 * 60 * 60 * 1000;
 export async function pruneOldArticles(): Promise<number> {
   const { articleRetentionDays: days } = await getAppSettings();
   if (days === null) return 0;
-  const [row] = await db.execute<{ count: number }>(sql`
-    with ranked as (
-      select id,
-        row_number() over (
-          partition by feed_id
-          order by coalesce(published_at, fetched_at) desc, id desc
-        ) as rn
-      from articles
-    ),
-    deleted as (
-      delete from articles a
-      using ranked r
-      where r.id = a.id
-        and r.rn > ${KEEP_NEWEST_PER_FEED}
-        and coalesce(a.published_at, a.fetched_at) < now() - make_interval(days => ${days})
-        and a.fetched_at < now() - make_interval(days => ${days})
+
+  const count = await db.transaction(async (tx) => {
+    // Find the candidates that pass the age and newest-per-feed guards.
+    const candidates = await tx.execute<{ id: string }>(sql`
+      with ranked as (
+        select id,
+          published_at,
+          fetched_at,
+          row_number() over (
+            partition by feed_id
+            order by coalesce(published_at, fetched_at) desc, id desc
+          ) as rn
+        from articles
+      )
+      select id from ranked
+      where rn > ${KEEP_NEWEST_PER_FEED}
+        and coalesce(published_at, fetched_at) < now() - make_interval(days => ${days})
+        and fetched_at < now() - make_interval(days => ${days})
         and not exists (
           select 1 from article_states st
-          where st.article_id = a.id and (st.starred or st.shared)
+          where st.article_id = ranked.id and (st.starred or st.shared)
         )
-      returning 1
-    )
-    select count(*)::int as count from deleted
-  `);
-  const count = row?.count ?? 0;
+      order by id
+    `);
+    if (candidates.length === 0) return 0;
+
+    // Lock the candidate rows before checking retained state. This matches the
+    // state route (article FOR KEY SHARE, then article_states write) and feed
+    // cleanup (lock feed/articles, then check article_states). A concurrent
+    // star or share either commits before this lock and is seen below, or waits
+    // until the article is gone and then fails instead of being cascaded away.
+    const locked = await tx
+      .select({ id: articles.id })
+      .from(articles)
+      .where(
+        inArray(
+          articles.id,
+          candidates.map((row) => row.id),
+        ),
+      )
+      .orderBy(articles.id)
+      .for('update');
+    if (locked.length === 0) return 0;
+
+    // Check retained states in a later statement so the snapshot includes any
+    // state that committed while this transaction waited for the row locks.
+    const deleted = await tx
+      .delete(articles)
+      .where(
+        and(
+          inArray(
+            articles.id,
+            locked.map((row) => row.id),
+          ),
+          notExists(
+            tx
+              .select({ one: sql`1` })
+              .from(articleStates)
+              .where(
+                and(
+                  eq(articleStates.articleId, articles.id),
+                  or(eq(articleStates.starred, true), eq(articleStates.shared, true)),
+                ),
+              ),
+          ),
+        ),
+      )
+      .returning({ id: articles.id });
+    return deleted.length;
+  });
+
   console.log(`[worker] pruned ${count} article(s) older than ${days} days`);
   return count;
 }
