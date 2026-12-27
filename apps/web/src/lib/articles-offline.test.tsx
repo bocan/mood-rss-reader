@@ -2,7 +2,7 @@ import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { registerMutationDefaults, useToggleArticleState } from './articles';
+import { registerMutationDefaults, useMarkUnread, useToggleArticleState } from './articles';
 
 function seed(qc: QueryClient) {
   qc.setQueryData(['articles', {}], {
@@ -80,5 +80,23 @@ describe('offline read/star replay', () => {
     const { result } = renderHook(() => useToggleArticleState('a1'), { wrapper });
     act(() => result.current.mutate({ starred: true }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+  });
+
+  test('an offline mark-unread Undo queues and replays once', async () => {
+    onlineManager.setOnline(false);
+    const { result } = renderHook(() => useMarkUnread(), { wrapper });
+
+    act(() => result.current.mutate(['a1']));
+    await waitFor(() => expect(qc.getMutationCache().getAll()[0]?.state.isPaused).toBe(true));
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    onlineManager.setOnline(true);
+    await act(async () => {
+      await qc.resumePausedMutations();
+    });
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toContain('/api/articles/mark-unread');
+    expect(JSON.parse(init.body)).toEqual({ articleIds: ['a1'] });
   });
 });

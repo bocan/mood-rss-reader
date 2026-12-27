@@ -1,6 +1,7 @@
 import { createAsyncStoragePersister } from '@tanstack/query-async-storage-persister';
-import type { Query } from '@tanstack/react-query';
+import type { Mutation, Query, QueryClient } from '@tanstack/react-query';
 import { del, get, set } from 'idb-keyval';
+import { isReplayableMutationKey } from './mutation-keys';
 
 // IndexedDB (via idb-keyval) backs the persisted query cache: localStorage is
 // far too small to hold article bodies. One key holds the whole dehydrated cache.
@@ -27,4 +28,18 @@ const PERSISTED_ROOTS = new Set(['articles', 'article', 'feeds', 'counts']);
 export function shouldDehydrateQuery(query: Query): boolean {
   const root = query.queryKey[0];
   return typeof root === 'string' && PERSISTED_ROOTS.has(root);
+}
+
+// Only paused read-state mutations are persisted. Other mutations fail fast
+// offline instead of pausing, and old persisted ones are pruned after hydration.
+export function shouldDehydrateMutation(mutation: Mutation): boolean {
+  return mutation.state.isPaused && isReplayableMutationKey(mutation.options.mutationKey);
+}
+
+export function pruneNonReplayablePausedMutations(qc: QueryClient): void {
+  for (const mutation of qc.getMutationCache().getAll()) {
+    if (mutation.state.isPaused && !isReplayableMutationKey(mutation.options.mutationKey)) {
+      qc.getMutationCache().remove(mutation);
+    }
+  }
 }

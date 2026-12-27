@@ -16,7 +16,13 @@ import '@fontsource-variable/newsreader/wght-italic.css';
 import '@fontsource-variable/jetbrains-mono';
 import './index.css';
 import { registerMutationDefaults } from './lib/articles';
-import { persister, PERSIST_BUSTER, shouldDehydrateQuery } from './lib/persister';
+import {
+  persister,
+  PERSIST_BUSTER,
+  pruneNonReplayablePausedMutations,
+  shouldDehydrateMutation,
+  shouldDehydrateQuery,
+} from './lib/persister';
 import { queryClient } from './lib/queryClient';
 import { initTheme } from './lib/theme';
 
@@ -42,10 +48,12 @@ createRoot(container).render(
         persister,
         maxAge: 7 * 24 * 60 * 60 * 1000,
         buster: PERSIST_BUSTER,
-        dehydrateOptions: { shouldDehydrateQuery },
+        dehydrateOptions: { shouldDehydrateQuery, shouldDehydrateMutation },
       }}
       onSuccess={() => {
-        // Defaults are registered above, so paused mutations know how to run.
+        // Drop old persisted mutations that have no offline replay support,
+        // then resume the read-state ones whose defaults are registered above.
+        pruneNonReplayablePausedMutations(queryClient);
         void queryClient.resumePausedMutations();
       }}
     >
