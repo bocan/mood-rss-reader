@@ -4,8 +4,8 @@ import {
   QueryClient,
   QueryClientProvider,
 } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
-import { MemoryRouter, useLocation } from 'react-router';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { App } from './App';
 import { rememberUser } from './lib/offline-session';
@@ -13,12 +13,31 @@ import { rememberUser } from './lib/offline-session';
 // A deep link must survive a cold start: while the persisted cache restores,
 // the session is unknown, not "signed out".
 
-vi.mock('@/routes/ReaderPage', () => ({ ReaderPage: () => <p>reader</p> }));
+const reader = vi.hoisted(() => ({ mounts: 0, unmounts: 0 }));
+vi.mock('@/routes/ReaderPage', async () => {
+  const { useEffect } = await import('react');
+  return {
+    ReaderPage: () => {
+      useEffect(() => {
+        reader.mounts++;
+        return () => {
+          reader.unmounts++;
+        };
+      }, []);
+      return <p>reader</p>;
+    },
+  };
+});
 vi.mock('@/routes/LoginPage', () => ({ LoginPage: () => <p>login</p> }));
 
 function Where() {
   const l = useLocation();
   return <p data-testid="where">{l.pathname + l.search}</p>;
+}
+
+function Go() {
+  const navigate = useNavigate();
+  return <button onClick={() => navigate('/?article=b')}>go</button>;
 }
 
 const USER = {
@@ -30,7 +49,11 @@ const USER = {
   createdAt: '2026-01-01T00:00:00.000Z',
 } as const;
 
-beforeEach(() => window.localStorage.clear());
+beforeEach(() => {
+  window.localStorage.clear();
+  reader.mounts = 0;
+  reader.unmounts = 0;
+});
 
 afterEach(() => {
   onlineManager.setOnline(true);
@@ -69,6 +92,23 @@ test('a known user on a deep link stays on it', () => {
   );
   expect(screen.getByText('reader')).toBeInTheDocument();
   expect(screen.getByTestId('where')).toHaveTextContent('/?article=a1');
+});
+
+test('a query-param change keeps the reader mounted', () => {
+  const qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+  qc.setQueryData(['auth', 'me'], { id: 'u1', role: 'user' });
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={['/?article=a']}>
+        <App />
+        <Go />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  expect(reader.mounts).toBe(1);
+  fireEvent.click(screen.getByRole('button', { name: 'go' }));
+  expect(reader.mounts).toBe(1);
+  expect(reader.unmounts).toBe(0);
 });
 
 test('a cold offline launch with a remembered identity opens the reader', () => {

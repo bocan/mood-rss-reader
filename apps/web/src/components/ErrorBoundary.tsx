@@ -5,8 +5,14 @@ interface State {
   failed: boolean;
 }
 
+interface Props {
+  children: ReactNode;
+  /** Changing this clears a caught error without remounting healthy children. */
+  resetKey?: string;
+}
+
 /** Catches render errors in route content so one bad view cannot blank the app. */
-export class ErrorBoundary extends Component<{ children: ReactNode }, State> {
+export class ErrorBoundary extends Component<Props, State> {
   override state: State = { failed: false };
 
   static getDerivedStateFromError(): State {
@@ -15,6 +21,12 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, State> {
 
   override componentDidCatch(error: Error, info: ErrorInfo): void {
     console.error('Route content failed to render', error, info);
+  }
+
+  override componentDidUpdate(prevProps: Props): void {
+    if (this.state.failed && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ failed: false });
+    }
   }
 
   override render() {
