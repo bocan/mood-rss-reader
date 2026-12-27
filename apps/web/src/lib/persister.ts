@@ -27,7 +27,15 @@ const PERSISTED_ROOTS = new Set(['articles', 'article', 'feeds', 'counts']);
 
 export function shouldDehydrateQuery(query: Query): boolean {
   const root = query.queryKey[0];
-  return typeof root === 'string' && PERSISTED_ROOTS.has(root);
+  if (typeof root !== 'string' || !PERSISTED_ROOTS.has(root)) return false;
+  if (root === 'articles') {
+    const filters = query.queryKey[1];
+    if (filters && typeof filters === 'object' && 'q' in filters) {
+      const q = (filters as { q?: unknown }).q;
+      if (typeof q === 'string' && q.trim() !== '') return false;
+    }
+  }
+  return true;
 }
 
 // Only paused read-state mutations are persisted. Other mutations fail fast
