@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { REGISTRATION_MODES } from '../types.js';
+import { normalizedEmailSchema } from './auth.js';
 
 /** Registration mode for the instance. */
 export const registrationModeSchema = z.enum(REGISTRATION_MODES);
@@ -26,7 +27,7 @@ export type UpdateAppSettingsInput = z.infer<typeof updateAppSettingsSchema>;
 
 /** POST /admin/invites body. */
 export const createInviteSchema = z.object({
-  email: z.email().optional(),
+  email: normalizedEmailSchema.optional(),
   role: z.enum(['admin', 'user']).default('user'),
   expiresInDays: z.number().int().min(1).max(90).default(7),
 });

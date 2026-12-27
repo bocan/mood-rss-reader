@@ -1,7 +1,26 @@
 import { describe, expect, test } from 'vitest';
-import { changePasswordSchema, loginSchema, updateAccountSchema } from './auth.js';
+import { changePasswordSchema, loginSchema, registerSchema, updateAccountSchema } from './auth.js';
+
+describe('registerSchema', () => {
+  test('trims and lowercases the email and username', () => {
+    const parsed = registerSchema.parse({
+      email: '  A@Example.COM ',
+      username: '  Alice ',
+      displayName: 'Alice',
+      password: 'supersecret1',
+    });
+    expect(parsed.email).toBe('a@example.com');
+    expect(parsed.username).toBe('alice');
+  });
+});
 
 describe('loginSchema', () => {
+  test('trims and lowercases the identifier', () => {
+    expect(
+      loginSchema.parse({ identifier: '  Alice@Example.COM ', password: 'secret' }).identifier,
+    ).toBe('alice@example.com');
+  });
+
   test('accepts an identifier up to 320 characters and a password up to 256 characters', () => {
     expect(
       loginSchema.safeParse({ identifier: 'a'.repeat(320), password: 'p'.repeat(256) }).success,
@@ -28,6 +47,12 @@ describe('updateAccountSchema', () => {
 
   test('accepts an email-only update', () => {
     expect(updateAccountSchema.safeParse({ email: 'new@example.com' }).success).toBe(true);
+  });
+
+  test('trims and lowercases the updated email', () => {
+    expect(updateAccountSchema.parse({ email: '  New@Example.COM ' }).email).toBe(
+      'new@example.com',
+    );
   });
 
   test('rejects an empty object (nothing to change)', () => {

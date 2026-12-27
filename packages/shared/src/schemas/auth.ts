@@ -1,12 +1,20 @@
 import { z } from 'zod';
 
+/** Emails are stored, compared, and returned in trimmed lowercase. */
+export const normalizedEmailSchema = z.string().trim().toLowerCase().pipe(z.email());
+
+/** Usernames are stored in trimmed lowercase so the unique index is case-insensitive. */
+const usernameSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(3)
+  .max(32)
+  .regex(/^[a-z0-9_-]+$/i, 'Letters, numbers, dashes and underscores only');
+
 export const registerSchema = z.object({
-  email: z.email(),
-  username: z
-    .string()
-    .min(3)
-    .max(32)
-    .regex(/^[a-z0-9_-]+$/i, 'Letters, numbers, dashes and underscores only'),
+  email: normalizedEmailSchema,
+  username: usernameSchema,
   displayName: z.string().min(1).max(64),
   password: z.string().min(8).max(256),
   // Present when registering through an invite link (SPEC-012).
@@ -17,8 +25,9 @@ export const registerSchema = z.object({
 export type RegisterInput = z.infer<typeof registerSchema>;
 
 export const loginSchema = z.object({
-  // Accepts either the email or the username in a single field.
-  identifier: z.string().min(1).max(320),
+  // Accepts either the email or the username in a single field. Both are stored
+  // in lowercase, so the lookup input is normalized the same way.
+  identifier: z.string().trim().toLowerCase().min(1).max(320),
   password: z.string().min(1).max(256),
 });
 export type LoginInput = z.infer<typeof loginSchema>;
@@ -27,7 +36,7 @@ export type LoginInput = z.infer<typeof loginSchema>;
 export const updateAccountSchema = z
   .object({
     displayName: z.string().min(1).max(64).optional(),
-    email: z.email().optional(),
+    email: normalizedEmailSchema.optional(),
   })
   .refine((v) => v.displayName !== undefined || v.email !== undefined, {
     message: 'Provide at least one of displayName or email',

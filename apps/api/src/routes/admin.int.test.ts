@@ -216,6 +216,17 @@ test('POST /admin/invites creates an invite with a redeemable link', async () =>
   expect(dto.redeemedAt).toBeNull();
 });
 
+test('POST /admin/invites trims and lowercases a pinned email', async () => {
+  const cookie = await loginAs(await seedAdmin());
+  const res = await call('POST', '/api/admin/invites', cookie, {
+    email: '  Pinned@Example.COM ',
+  });
+  expect(res.statusCode).toBe(201);
+  expect(res.json().email).toBe('pinned@example.com');
+  const [row] = await db.select().from(invites).where(eq(invites.id, res.json().id));
+  expect(row!.email).toBe('pinned@example.com');
+});
+
 test('GET /admin/invites lists invites', async () => {
   const admin = await seedAdmin();
   await seedInvite(admin.id);
