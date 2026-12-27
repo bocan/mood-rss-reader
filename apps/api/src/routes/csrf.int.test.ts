@@ -66,6 +66,36 @@ test('same-origin requests with the app Origin are allowed', async () => {
   expect(res.statusCode).toBe(200);
 });
 
+test('CORS and CSRF use the same normalized APP_ORIGIN', async () => {
+  const oldOrigin = env.APP_ORIGIN;
+  env.APP_ORIGIN = 'https://app.example/some/path/';
+  const normalizedApp = await buildApp();
+  try {
+    await normalizedApp.ready();
+    const preflight = await normalizedApp.inject({
+      method: 'OPTIONS',
+      url: '/api/feeds/refresh',
+      headers: {
+        origin: 'https://app.example',
+        'access-control-request-method': 'POST',
+      },
+    });
+    expect(preflight.headers['access-control-allow-origin']).toBe('https://app.example');
+
+    const user = await seedUser();
+    const cookie = await loginAs(user);
+    const res = await normalizedApp.inject({
+      method: 'POST',
+      url: '/api/feeds/refresh',
+      headers: { cookie, origin: 'https://app.example' },
+    });
+    expect(res.statusCode).toBe(200);
+  } finally {
+    await normalizedApp.close();
+    env.APP_ORIGIN = oldOrigin;
+  }
+});
+
 test('an untrusted Referer is rejected when Origin is absent', async () => {
   const res = await app.inject({
     method: 'POST',

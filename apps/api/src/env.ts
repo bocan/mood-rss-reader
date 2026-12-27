@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { z } from 'zod';
+import { normalizeHttpOrigin } from './lib/http-origin.js';
 
 /**
  * Best-effort load of a local .env file (dev only). In containers the
@@ -19,7 +20,13 @@ const envSchema = z.object({
 
   API_PORT: z.coerce.number().int().positive().default(3000),
   API_HOST: z.string().default('0.0.0.0'),
-  APP_ORIGIN: z.url().default('http://localhost:5173'),
+  // Public web origin for CORS and CSRF checks. Normalized to scheme + host
+  // (+ port) so a trailing slash or path cannot make CORS and CSRF disagree.
+  APP_ORIGIN: z
+    .url()
+    .refine((value) => normalizeHttpOrigin(value) !== null, 'Must be an http(s) origin')
+    .transform((value) => normalizeHttpOrigin(value)!)
+    .default('http://localhost:5173'),
 
   DATABASE_URL: z.string().min(1),
 

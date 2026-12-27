@@ -82,7 +82,7 @@ app is one container image (plus Postgres).
 Prerequisites: Node 22+, pnpm, Docker.
 
 ```bash
-cp .env.example .env          # then edit SESSION_SECRET at minimum
+cp .env.example .env          # set SESSION_SECRET and APP_ORIGIN=http://localhost:5173
 pnpm install
 
 # Start Postgres only; run the app on the host for hot reload.
@@ -105,9 +105,13 @@ pnpm --filter @rss/api dev:worker
 ## Production (single stack)
 
 ```bash
-cp .env.example .env          # set a strong SESSION_SECRET and DB password
+cp .env.example .env          # set SESSION_SECRET, DB password, SITE_ADDRESS and matching APP_ORIGIN
 docker compose -f docker/docker-compose.yml up -d --build
 ```
+
+Set `APP_ORIGIN` to the exact public HTTPS origin, for example
+`https://your-mac.local` matching `SITE_ADDRESS`. The API accepts state-changing
+requests only from that origin.
 
 This starts Postgres, runs migrations once, then launches the API (serving the
 SPA on `:3000`) and the feed worker.
@@ -123,7 +127,9 @@ Leave it unset for direct exposure, so clients cannot spoof `X-Forwarded-For`,
 Public share pages and feeds build absolute links from `PUBLIC_URL` when set,
 otherwise from `APP_ORIGIN`. They never use the request `Host` header. Set
 `PUBLIC_URL` to the public base URL and `APP_ORIGIN` to the public web origin
-for production deployments.
+(for the supplied Caddy stack, `https://<SITE_ADDRESS>`) for production
+deployments. `APP_ORIGIN` is normalized to one HTTP(S) origin for both CORS
+and CSRF checks.
 
 ### The published image
 
