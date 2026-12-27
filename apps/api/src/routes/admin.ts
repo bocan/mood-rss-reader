@@ -6,10 +6,10 @@ import {
   type AppSettingsDto,
   type InviteDto,
 } from '@rss/shared';
-import { and, count, desc, eq, isNull } from 'drizzle-orm';
+import { and, count, desc, eq, inArray, isNull, notExists, sql } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { db } from '../db/index.js';
-import { appSettings, invites, sessions, users } from '../db/schema.js';
+import { appSettings, feeds, invites, sessions, subscriptions, users } from '../db/schema.js';
 import { isLastAdminRemoval, lockUserRoles, newInviteToken } from '../lib/admin.js';
 import { getAppSettings } from '../lib/app-settings.js';
 
@@ -118,8 +118,32 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
         if (target.role === 'admin' && target.disabledAt === null) {
           if (isLastAdminRemoval(await countActiveAdmins(tx), true)) throw new LastAdminError();
         }
+        const followed = await tx
+          .selectDistinct({ feedId: subscriptions.feedId })
+          .from(subscriptions)
+          .where(eq(subscriptions.userId, id));
         // Cascades subscriptions, article_states, sessions, invites created.
         await tx.delete(users).where(eq(users.id, id));
+        if (followed.length > 0) {
+          await tx
+            .update(feeds)
+            .set({ orphanedAt: new Date() })
+            .where(
+              and(
+                inArray(
+                  feeds.id,
+                  followed.map((row) => row.feedId),
+                ),
+                isNull(feeds.orphanedAt),
+                notExists(
+                  tx
+                    .select({ one: sql`1` })
+                    .from(subscriptions)
+                    .where(eq(subscriptions.feedId, feeds.id)),
+                ),
+              ),
+            );
+        }
       });
       return reply.code(204).send();
     } catch (err) {

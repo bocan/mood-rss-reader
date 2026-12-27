@@ -196,8 +196,8 @@ export async function opmlRoutes(app: FastifyInstance): Promise<void> {
 
           // Already subscribed (before the import, through an OPML that lists the
           // feed twice, or in a concurrent subscribe) is a skip, not a failure.
-          const inserted = await withUserQuota(userId, (tx) =>
-            tx
+          const inserted = await withUserQuota(userId, async (tx) => {
+            const rows = await tx
               .insert(subscriptions)
               .values({
                 userId,
@@ -206,8 +206,12 @@ export async function opmlRoutes(app: FastifyInstance): Promise<void> {
                 customTitle: item.title,
               })
               .onConflictDoNothing({ target: [subscriptions.userId, subscriptions.feedId] })
-              .returning({ id: subscriptions.id }),
-          );
+              .returning({ id: subscriptions.id });
+            if (rows.length > 0) {
+              await tx.update(feeds).set({ orphanedAt: null }).where(eq(feeds.id, feedId));
+            }
+            return rows;
+          });
           if (inserted.length > 0) {
             result.feedsAdded++;
             // The feed's articles were stored before this user subscribed,

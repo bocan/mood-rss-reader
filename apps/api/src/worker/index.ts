@@ -1,5 +1,6 @@
 import { client } from '../db/index.js';
 import { env } from '../env.js';
+import { reapOrphanFeeds } from './orphans.js';
 import { pollDueFeeds, renewDueWebSubLeases } from './poll.js';
 import { pruneOldArticles, pruneScheduler } from './prune.js';
 
@@ -29,6 +30,10 @@ async function tick(): Promise<void> {
     // Article retention (SPEC-024): at most once a day, in the worker only,
     // so the API never pays for the delete.
     await maybePrune();
+    const reaped = await reapOrphanFeeds();
+    if (reaped > 0) {
+      console.log(`[worker] reaped ${reaped} orphan feed(s)`);
+    }
   } catch (err) {
     console.error('[worker] tick failed', err);
   } finally {

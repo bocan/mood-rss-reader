@@ -193,6 +193,9 @@ export const feeds = pgTable(
     // Poll interval override for this global feed (SPEC-018). null = inherit the
     // app-wide default (app_settings.defaultPollIntervalSec).
     fetchIntervalSec: integer(),
+    // When the last subscriber left. Null while subscribed; after the restore
+    // window the worker stops polling and reaps the feed if nothing retains it.
+    orphanedAt: timestamp({ withTimezone: true }),
     // WebSub subscriber state (SPEC-021). hubUrl/topicUrl come from feed
     // discovery (Link headers or atom:link). State machine: inactive ->
     // pending (subscribe sent) -> active (hub verified), back to inactive when
@@ -211,6 +214,7 @@ export const feeds = pgTable(
     // The callback routes resolve feeds by token (multiple NULLs are fine).
     uniqueIndex('feeds_websub_callback_token_key').on(t.websubCallbackToken),
     index('feeds_created_by_user_id_idx').on(t.createdByUserId),
+    index('feeds_orphaned_at_idx').on(t.orphanedAt),
   ],
 );
 

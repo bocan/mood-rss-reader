@@ -1,6 +1,9 @@
+import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest';
 import { buildApp } from '../app.js';
+import { db } from '../db/index.js';
+import { feeds } from '../db/schema.js';
 import {
   loginAs,
   resetDb,
@@ -153,6 +156,44 @@ test('restore puts a feed at the root when its folder is gone', async () => {
   });
   expect(res.statusCode).toBe(201);
   expect(res.json().folderId).toBeNull();
+});
+
+test('the last unsubscribe marks the feed orphaned and restore clears it', async () => {
+  const user = await seedUser();
+  const feed = await seedFeed();
+  const sub = await seedSubscription(user.id, feed.id);
+  const cookie = await loginAs(user);
+  const row = async () => (await db.select().from(feeds).where(eq(feeds.id, feed.id)))[0]!;
+
+  await unsubscribe(cookie, sub.id);
+  expect((await row()).orphanedAt).not.toBeNull();
+
+  const res = await restore(cookie, {
+    feedId: feed.id,
+    folderId: null,
+    title: null,
+    position: 0,
+    viewMode: null,
+    articleView: null,
+    hideFromAll: false,
+    inBlogroll: true,
+    attention: 'normal',
+  });
+  expect(res.statusCode).toBe(201);
+  expect((await row()).orphanedAt).toBeNull();
+});
+
+test('unsubscribing does not orphan a feed that still has another subscriber', async () => {
+  const user = await seedUser();
+  const other = await seedUser();
+  const feed = await seedFeed();
+  const sub = await seedSubscription(user.id, feed.id);
+  await seedSubscription(other.id, feed.id);
+  const cookie = await loginAs(user);
+
+  await unsubscribe(cookie, sub.id);
+
+  expect((await db.select().from(feeds).where(eq(feeds.id, feed.id)))[0]!.orphanedAt).toBeNull();
 });
 
 test('restore refuses a double subscribe and an unknown feed', async () => {
