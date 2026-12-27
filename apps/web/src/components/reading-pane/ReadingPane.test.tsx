@@ -1,6 +1,6 @@
 import { DEFAULT_SETTINGS, type ArticleDetail, type Settings } from '@rss/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { expect, test, vi } from 'vitest';
 import { api, ApiRequestError } from '@/lib/api';
 import { ReadingPane } from './ReadingPane';
@@ -49,6 +49,25 @@ function renderPane(
 }
 
 const pressed = () => screen.getAllByRole('button', { pressed: true }).map((b) => b.textContent);
+
+test('encodes the article id in API paths', async () => {
+  vi.mocked(api).mockClear();
+  resetApi();
+  const qc = new QueryClient({
+    defaultOptions: { queries: { staleTime: 0, retry: false } },
+  });
+  qc.setQueryData(['feeds'], { items: [] });
+  qc.setQueryData(['settings'], DEFAULT_SETTINGS);
+  render(
+    <QueryClientProvider client={qc}>
+      <ReadingPane articleId="..%2Fsettings?x=1#top" />
+    </QueryClientProvider>,
+  );
+  await waitFor(() =>
+    expect(vi.mocked(api)).toHaveBeenCalledWith('/articles/..%252Fsettings%3Fx%3D1%23top'),
+  );
+  resetApi();
+});
 
 test('orders the switcher Feed, Extracted, Web', () => {
   renderPane();

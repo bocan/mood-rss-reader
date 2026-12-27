@@ -55,9 +55,10 @@ export function ReadingPane({
   const { data: feedsData } = useSubscriptions();
   const online = useOnlineStatus();
 
+  const articlePath = `/articles/${encodeURIComponent(articleId)}`;
   const articleQuery = useQuery({
     queryKey: ['article', articleId],
-    queryFn: () => api<ArticleDetail>(`/articles/${articleId}`),
+    queryFn: () => api<ArticleDetail>(articlePath),
   });
   const article = articleQuery.data;
 
@@ -80,8 +81,7 @@ export function ReadingPane({
   const needsReadable = view === 'simplified' && !!article && article.readableFetchedAt === null;
   const readableQuery = useQuery({
     queryKey: ['article', articleId, 'readable'],
-    queryFn: () =>
-      api<ArticleDetail>(`/articles/${articleId}/readable`, { method: 'POST', body: {} }),
+    queryFn: () => api<ArticleDetail>(`${articlePath}/readable`, { method: 'POST', body: {} }),
     enabled: needsReadable,
     staleTime: Infinity,
     // A request the browser dropped (wake from sleep, network change) is tried
@@ -98,7 +98,7 @@ export function ReadingPane({
     // The Extracted view shows its own "could not extract" state.
     meta: { inlineError: true },
     mutationFn: () =>
-      api<ArticleDetail>(`/articles/${articleId}/readable`, {
+      api<ArticleDetail>(`${articlePath}/readable`, {
         method: 'POST',
         body: { refresh: true },
       }),
@@ -506,7 +506,10 @@ function WebView({
   const embed = useQuery({
     queryKey: ['embeddable', article.id],
     queryFn: () =>
-      api<ArticleEmbeddable>(`/articles/${article.id}/embeddable`, { method: 'POST', body: {} }),
+      api<ArticleEmbeddable>(`/articles/${encodeURIComponent(article.id)}/embeddable`, {
+        method: 'POST',
+        body: {},
+      }),
     enabled: online && !!article.url,
     staleTime: 10 * 60 * 1000,
     retry: false,
