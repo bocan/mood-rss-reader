@@ -94,6 +94,41 @@ describe('sanitizeArticleHtml - URL resolution', () => {
     expect(out).not.toContain('/media/x.png');
     expect(out).not.toContain('href="/about"');
   });
+
+  test('resolves relative media URLs against the base', () => {
+    const out = sanitizeArticleHtml(
+      '<video src="/v.mp4" poster="../poster.jpg">' +
+        '<source src="clip.mp4" type="video/mp4"><track src="/subs.vtt"></video>' +
+        '<audio src="/a.mp3"></audio>',
+      BASE,
+    );
+    expect(out).toContain('src="https://blog.example/v.mp4"');
+    expect(out).toContain('poster="https://blog.example/poster.jpg"');
+    expect(out).toContain('src="https://blog.example/post/clip.mp4"');
+    expect(out).toContain('src="https://blog.example/subs.vtt"');
+    expect(out).toContain('src="https://blog.example/a.mp3"');
+  });
+
+  test('drops relative media URLs when there is no base', () => {
+    const out = sanitizeArticleHtml(
+      '<video src="/v.mp4" poster="/p.jpg"><source src="/c.mp4">' +
+        '<track src="/s.vtt"></video><audio src="/a.mp3"></audio>',
+      null,
+    );
+    expect(out).not.toContain('src=');
+    expect(out).not.toContain('poster=');
+  });
+
+  test('drops non-HTTP media URLs', () => {
+    const out = sanitizeArticleHtml(
+      '<video src="javascript:alert(1)" poster="data:image/png;base64,AAAA">' +
+        '<audio src="mailto:a@example.com"></audio>',
+      BASE,
+    );
+    expect(out).not.toMatch(/javascript:|data:|mailto:/i);
+    expect(out).not.toContain('src=');
+    expect(out).not.toContain('poster=');
+  });
 });
 
 describe('sanitizeArticleHtml - embeds and benign content', () => {
