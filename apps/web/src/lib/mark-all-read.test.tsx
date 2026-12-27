@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { toast } from 'sonner';
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { Toaster } from '@/components/ui/sonner';
 import { registerMutationDefaults } from './articles';
 import { offersMarkAllRead, olderThan, useMarkAllRead } from './mark-all-read';
@@ -30,6 +30,10 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   toast.dismiss();
+});
+afterAll(async () => {
+  // Let sonner's 200ms exit timer fire while jsdom still exists.
+  await new Promise((resolve) => setTimeout(resolve, 250));
 });
 
 const wrapper = ({ children }: { children: ReactNode }) => (

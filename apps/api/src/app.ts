@@ -9,6 +9,7 @@ import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply } from 'fastify';
 import { ZodError, z } from 'zod';
 import { env, isProd, isTest } from './env.js';
+import { normalizeHttpOrigin } from './lib/http-origin.js';
 import { registerAuth } from './plugins/auth.js';
 import { registerRoutes } from './routes/index.js';
 import { publicRoutes } from './routes/public.js';
@@ -70,6 +71,8 @@ function resolveWebDist(): string | null {
 }
 
 export async function buildApp(): Promise<FastifyInstance> {
+  const appOrigin = normalizeHttpOrigin(env.APP_ORIGIN);
+  if (!appOrigin) throw new Error('APP_ORIGIN must be an http(s) origin');
   const trustedProxies =
     env.TRUSTED_PROXIES?.split(',')
       .map((entry) => entry.trim())
@@ -93,7 +96,7 @@ export async function buildApp(): Promise<FastifyInstance> {
     contentSecurityPolicy: CONTENT_SECURITY_POLICY,
   });
   await app.register(cors, {
-    origin: env.APP_ORIGIN,
+    origin: appOrigin,
     credentials: true,
   });
   await app.register(cookie, { secret: env.SESSION_SECRET });
@@ -111,15 +114,14 @@ export async function buildApp(): Promise<FastifyInstance> {
     if (!request.url.startsWith('/api/')) return;
     if (request.url.startsWith('/api/websub/callback/')) return;
 
-    const expectedOrigin = new URL(env.APP_ORIGIN).origin;
     const origin = headerValue(request.headers.origin);
     if (origin !== undefined) {
-      if (origin !== expectedOrigin) return forbiddenOrigin(reply);
+      if (origin !== appOrigin) return forbiddenOrigin(reply);
       return;
     }
     const refererOrigin = headerOrigin(headerValue(request.headers.referer));
     if (refererOrigin !== null) {
-      if (refererOrigin !== expectedOrigin) return forbiddenOrigin(reply);
+      if (refererOrigin !== appOrigin) return forbiddenOrigin(reply);
       return;
     }
     const site = headerValue(request.headers['sec-fetch-site']);
