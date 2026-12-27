@@ -172,3 +172,17 @@ test('a malformed cursor returns 400', async () => {
   });
   expect(res.statusCode).toBe(400);
 });
+
+test('a cursor with an invalid timestamp returns 400, not 500', async () => {
+  const { cookie } = await userWithArticles(2);
+  const crafted = Buffer.from(
+    JSON.stringify({ t: 'not-a-date', id: '7f5df44c-808f-406b-b57f-0e58766e2ade' }),
+    'utf8',
+  ).toString('base64url');
+  const res = await app.inject({
+    method: 'GET',
+    url: `/api/articles?cursor=${encodeURIComponent(crafted)}`,
+    headers: { cookie },
+  });
+  expect(res.statusCode).toBe(400);
+});

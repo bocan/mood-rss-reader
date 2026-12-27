@@ -35,6 +35,28 @@ describe('cursor encode/decode', () => {
     );
     expect(decodeCursor(bad)).toBeNull();
   });
+
+  test('returns null for a timestamp that Postgres cannot cast', () => {
+    const notDate = Buffer.from(JSON.stringify({ t: 'not-a-date', id: UUID }), 'utf8').toString(
+      'base64url',
+    );
+    const impossible = Buffer.from(
+      JSON.stringify({ t: '2026-02-30 12:00:00+00', id: UUID }),
+      'utf8',
+    ).toString('base64url');
+    const zeroYear = Buffer.from(
+      JSON.stringify({ t: '0000-01-01 12:00:00+00', id: UUID }),
+      'utf8',
+    ).toString('base64url');
+    expect(decodeCursor(notDate)).toBeNull();
+    expect(decodeCursor(impossible)).toBeNull();
+    expect(decodeCursor(zeroYear)).toBeNull();
+  });
+
+  test('accepts ISO Z timestamps too', () => {
+    const t = '2026-07-23T13:08:01.158234Z';
+    expect(decodeCursor(encodeCursor(t, UUID))).toEqual({ t, id: UUID });
+  });
 });
 
 describe('search cursor encode/decode', () => {
@@ -66,5 +88,17 @@ describe('search cursor encode/decode', () => {
     const search = encodeSearchCursor(0.5, UUID, 10);
     expect(decodeSearchCursor(chronological)).toBeNull();
     expect(decodeCursor(search)).toBeNull();
+  });
+
+  test('rejects unsigned and tampered search cursors', () => {
+    expect(decodeSearchCursor(b64({ r: 0.5, id: UUID, n: 0 }))).toBeNull();
+
+    const valid = encodeSearchCursor(0.5, UUID, 50);
+    const dot = valid.indexOf('.');
+    const payload = valid.slice(0, dot);
+    const signature = valid.slice(dot + 1);
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    const forged = `${b64({ ...parsed, n: 0 })}.${signature}`;
+    expect(decodeSearchCursor(forged)).toBeNull();
   });
 });
