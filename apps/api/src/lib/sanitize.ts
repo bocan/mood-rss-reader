@@ -1,5 +1,6 @@
 import { parse } from 'node-html-parser';
 import sanitizeHtml from 'sanitize-html';
+import { isPublicHostname } from './safe-url.js';
 
 /**
  * Bump this whenever the policy below changes in a way that should force a
@@ -10,8 +11,10 @@ import sanitizeHtml from 'sanitize-html';
  * land as raw markup and render as tags on cards).
  * v3: relative media URLs (video/audio/source/track) are resolved and limited
  * to HTTP(S), like links and images.
+ * v4: links and media that point to private or local hosts are dropped, so
+ * the browser cannot load them directly.
  */
-export const SANITIZER_VERSION = 3;
+export const SANITIZER_VERSION = 4;
 
 /** Allow known third-party video embeds (YouTube / Vimeo). */
 const ALLOW_EMBEDS = true;
@@ -31,7 +34,14 @@ const ALLOWED_IFRAME_HOSTNAMES = [
 function resolveUrl(value: string | undefined, base: string | null): string | null {
   if (!value) return null;
   try {
-    return base ? new URL(value, base).href : new URL(value).href;
+    const url = base ? new URL(value, base) : new URL(value);
+    if (
+      (url.protocol === 'http:' || url.protocol === 'https:') &&
+      !isPublicHostname(url.hostname)
+    ) {
+      return null;
+    }
+    return url.href;
   } catch {
     return null;
   }

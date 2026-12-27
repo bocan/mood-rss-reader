@@ -1,6 +1,7 @@
 import type { IncomingHttpHeaders } from 'node:http';
 import type { ArticleEmbeddable } from '@rss/shared';
 import { publicFetchHeaders } from './http-dispatcher.js';
+import { SsrfBlockedError } from './public-fetch.js';
 import { BROWSER_LIKE_USER_AGENT } from './user-agent.js';
 
 const TIMEOUT_MS = 10_000;
@@ -80,8 +81,10 @@ const inflight = new Map<string, Promise<ArticleEmbeddable>>();
 /**
  * Ask the article's page whether it may show in a frame on our origin. Only
  * the headers are read. A page that cannot be reached counts as embeddable:
- * the Web view then lets the browser try, as it did before this check.
- * Concurrent checks of the same URL share one fetch.
+ * the Web view then lets the browser try, as it did before this check. A
+ * URL that the SSRF guard blocks is never embeddable: the browser must not
+ * load a private address in the frame. Concurrent checks of the same URL
+ * share one fetch.
  */
 export function checkEmbeddable(url: string, appOrigin: string): Promise<ArticleEmbeddable> {
   const key = `${appOrigin}\n${url}`;
@@ -113,7 +116,8 @@ async function checkEmbeddableOnce(url: string, appOrigin: string): Promise<Arti
     });
     const reason = frameBlock(res.headers, appOrigin, url);
     return { embeddable: reason === null, reason };
-  } catch {
+  } catch (err) {
+    if (err instanceof SsrfBlockedError) return { embeddable: false, reason: null };
     return unknown;
   }
 }

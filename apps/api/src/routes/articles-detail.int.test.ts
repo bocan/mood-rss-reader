@@ -292,6 +292,20 @@ test('readable refresh on a dead page keeps the stored copy', async () => {
   expect(extractMock).toHaveBeenCalledTimes(1);
 });
 
+test('POST /articles/:id/embeddable refuses a private article URL', async () => {
+  const { article, cookie } = await subscribedArticle({
+    url: 'http://127.0.0.1:18099/page.html',
+  });
+  const res = await app.inject({
+    method: 'POST',
+    url: `/api/articles/${article.id}/embeddable`,
+    headers: { cookie },
+    payload: {},
+  });
+  expect(res.statusCode).toBe(200);
+  expect(res.json()).toEqual({ embeddable: false, reason: null });
+});
+
 test('POST /articles/:id/embeddable is rate limited per user', async () => {
   const { article, cookie } = await subscribedArticle({
     url: 'http://127.0.0.1:18099/page.html',

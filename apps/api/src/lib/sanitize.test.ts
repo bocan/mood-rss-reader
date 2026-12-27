@@ -129,6 +129,31 @@ describe('sanitizeArticleHtml - URL resolution', () => {
     expect(out).not.toContain('src=');
     expect(out).not.toContain('poster=');
   });
+
+  test('drops links and media that point to private or local hosts', () => {
+    const out = sanitizeArticleHtml(
+      '<p><a href="http://127.0.0.1/admin">local</a></p>' +
+        '<img src="http://localhost/a.png" alt="a">' +
+        '<video src="http://[::1]/v.mp4" poster="http://10.0.0.5/p.jpg"></video>' +
+        '<audio src="http://192.168.1.1/a.mp3"></audio>',
+      BASE,
+    );
+    expect(out).not.toMatch(/127\.0\.0\.1|localhost|\[::1\]|10\.0\.0\.5|192\.168\.1\.1/);
+    expect(out).not.toContain('href=');
+    expect(out).not.toContain('src=');
+    expect(out).not.toContain('poster=');
+    expect(out).toContain('local');
+  });
+
+  test('drops URLs resolved against a private base', () => {
+    const out = sanitizeArticleHtml(
+      '<img src="/x.png"><a href="/about">about</a>',
+      'http://127.0.0.1:8080/post',
+    );
+    expect(out).not.toContain('127.0.0.1');
+    expect(out).not.toContain('src=');
+    expect(out).not.toContain('href=');
+  });
 });
 
 describe('sanitizeArticleHtml - embeds and benign content', () => {
