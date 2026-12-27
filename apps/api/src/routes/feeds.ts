@@ -498,6 +498,10 @@ export async function feedRoutes(app: FastifyInstance): Promise<void> {
       // stars or shares. Saved articles must survive a URL change.
       await deleteFeedIfUnused(oldFeedId);
 
+      // The target feed's stored articles predate this subscription, so run the
+      // user's rules (including those just moved above) over them (SPEC-025).
+      await applyRulesToNewSubscription(userId, target!.id);
+
       return (await subscriptionRow(id, userId))!;
     },
   );
@@ -578,6 +582,9 @@ export async function feedRoutes(app: FastifyInstance): Promise<void> {
         statusCode: 409,
       });
     }
+
+    // Articles stored while unsubscribed have not seen the user's rules.
+    await applyRulesToNewSubscription(userId, input.feedId);
 
     return reply.code(201).send((await subscriptionRow(id, userId))!);
   });

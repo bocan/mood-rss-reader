@@ -168,6 +168,32 @@ test("moves the caller's rules and saved searches to the new feed", async () => 
   expect(await db.select().from(feeds).where(eq(feeds.id, oldFeed.id))).toHaveLength(0);
 });
 
+test("applies the caller's rules to articles already stored under the target feed", async () => {
+  const user = await seedUser();
+  const oldFeed = await seedFeed({ feedUrl: 'https://old-apply.example/feed.xml' });
+  const newFeed = await seedFeed({ feedUrl: 'https://new-apply.example/feed.xml' });
+  const matching = await seedArticle(newFeed.id, { title: 'Sponsored post' });
+  const other = await seedArticle(newFeed.id, { title: 'Real post' });
+  const sub = await seedSubscription(user.id, oldFeed.id);
+  await db.insert(filterRules).values({
+    userId: user.id,
+    feedId: oldFeed.id,
+    field: 'title',
+    phrase: 'sponsored',
+    action: 'markRead',
+  });
+  const cookie = await loginAs(user);
+
+  const res = await changeUrl(cookie, sub.id, newFeed.feedUrl);
+  expect(res.statusCode).toBe(200);
+  expect(res.json().feedId).toBe(newFeed.id);
+
+  const states = await db.select().from(articleStates).where(eq(articleStates.userId, user.id));
+  expect(states).toHaveLength(1);
+  expect(states[0]).toMatchObject({ articleId: matching.id, read: true, starred: false });
+  expect(states.find((s) => s.articleId === other.id)).toBeUndefined();
+});
+
 test("keeps another user's rules and saved searches when the last subscriber changes URL", async () => {
   const alice = await seedUser();
   const oldFeed = await seedFeed({ feedUrl: 'https://kept-rules.example/feed.xml' });
