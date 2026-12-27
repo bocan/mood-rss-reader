@@ -3,6 +3,7 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
+import { shouldCacheOfflineApiRequest } from './src/lib/offline-cache';
 import { SERVER_PATHS } from './src/lib/server-paths';
 
 // https://vite.dev/config/
@@ -52,12 +53,14 @@ export default defineConfig({
         cleanupOutdatedCaches: true,
         runtimeCaching: [
           {
-            // Same-origin API GETs: network first, the cached copy only when the
-            // network fails (offline). Not StaleWhileRevalidate: that answered
-            // every refetch after a mutation with the previous response, so new
-            // folders, mark-read and saved views only showed after a hard reload.
-            urlPattern: ({ url, request }) =>
-              url.pathname.startsWith('/api/') && request.method === 'GET',
+            // Reading API GETs: network first, the cached copy only when the
+            // network fails (offline). Only offline reading responses are
+            // cached; auth, admin, profile, settings, search, and export
+            // responses are never stored. Not StaleWhileRevalidate: that
+            // answered every refetch after a mutation with the previous
+            // response, so new folders, mark-read and saved views only showed
+            // after a hard reload.
+            urlPattern: shouldCacheOfflineApiRequest,
             handler: 'NetworkFirst',
             options: {
               cacheName: 'api-cache',

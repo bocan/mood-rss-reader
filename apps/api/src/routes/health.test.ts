@@ -33,6 +33,11 @@ test('GET /api/healthz reports ok', async () => {
   expect(res.json()).toEqual({ status: 'ok' });
 });
 
+test('API responses carry no-store so browser caches keep no private data', async () => {
+  const res = await app.inject({ method: 'GET', url: '/api/healthz' });
+  expect(res.headers['cache-control']).toBe('no-store');
+});
+
 test('responses include an enforcing Content Security Policy', async () => {
   for (const url of ['/api/healthz', '/']) {
     const res = await app.inject({ method: 'GET', url });
