@@ -10,6 +10,7 @@ import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply } f
 import { ZodError, z } from 'zod';
 import { env, isProd, isTest } from './env.js';
 import { normalizeHttpOrigin } from './lib/http-origin.js';
+import { redactWebSubCallbackToken } from './lib/request-log.js';
 import { registerAuth } from './plugins/auth.js';
 import { registerRoutes } from './routes/index.js';
 import { publicRoutes } from './routes/public.js';
@@ -88,6 +89,19 @@ export async function buildApp(): Promise<FastifyInstance> {
                 target: 'pino-pretty',
                 options: { translateTime: 'HH:MM:ss', ignore: 'pid,hostname' },
               },
+          serializers: {
+            req(request) {
+              const version = request.headers?.['accept-version'];
+              return {
+                method: request.method,
+                url: redactWebSubCallbackToken(request.url),
+                version: Array.isArray(version) ? version[0] : version,
+                host: request.host,
+                remoteAddress: request.ip,
+                remotePort: request.socket ? request.socket.remotePort : undefined,
+              };
+            },
+          },
         },
     trustProxy: trustedProxies.length > 0 ? trustedProxies : false,
   });

@@ -59,6 +59,12 @@ describe('discoverWebSubLinks', () => {
     expect(out.hubUrl).toBe('https://header-hub.example/');
   });
 
+  test('ignores an http hub URL so secrets never travel in clear text', () => {
+    const out = discoverWebSubLinks('<http://hub.example/>; rel="hub"', '', FEED_URL);
+    expect(out.hubUrl).toBeNull();
+    expect(out.topicUrl).toBe(FEED_URL);
+  });
+
   test('topic falls back to the feed URL when no rel=self exists', () => {
     const out = discoverWebSubLinks('<https://hub.example/>; rel="hub"', '', FEED_URL);
     expect(out.topicUrl).toBe(FEED_URL);

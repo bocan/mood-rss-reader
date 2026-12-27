@@ -82,14 +82,26 @@ function xmlRelLinks(xmlBody: string): RelLink[] {
   return links;
 }
 
-function resolve(href: string | undefined, base: string): string | null {
+function resolve(href: string | undefined, base: string, httpsOnly = false): string | null {
   if (!href) return null;
   try {
     const url = new URL(href, base);
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    if (httpsOnly) {
+      if (url.protocol !== 'https:') return null;
+    } else if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+      return null;
+    }
     return url.href;
   } catch {
     return null;
+  }
+}
+
+function isHttpsUrl(value: string): boolean {
+  try {
+    return new URL(value).protocol === 'https:';
+  } catch {
+    return false;
   }
 }
 
@@ -106,7 +118,9 @@ export function discoverWebSubLinks(
   const links = [...parseLinkHeader(linkHeader), ...xmlRelLinks(xmlBody)];
   const first = (rel: string) => links.find((l) => l.rel.includes(rel))?.href;
   return {
-    hubUrl: resolve(first('hub'), feedUrl),
+    // The hub receives hub.secret and the callback token, so never send them
+    // over plaintext HTTP.
+    hubUrl: resolve(first('hub'), feedUrl, true),
     topicUrl: resolve(first('self'), feedUrl) ?? feedUrl,
   };
 }
@@ -146,6 +160,7 @@ export function callbackUrl(token: string): string | null {
 }
 
 async function postToHub(hubUrl: string, form: Record<string, string>): Promise<number> {
+  if (!isHttpsUrl(hubUrl)) throw new Error('WebSub hub URL must use HTTPS');
   const res = await publicFetchHeaders(hubUrl, {
     method: 'POST',
     headersTimeout: 15_000,
@@ -166,6 +181,10 @@ async function postToHub(hubUrl: string, form: Record<string, string>): Promise<
  */
 export async function subscribeToHub(feed: FeedRow): Promise<void> {
   if (!env.PUBLIC_URL || !feed.websubHubUrl || !feed.websubTopicUrl) return;
+  if (!isHttpsUrl(feed.websubHubUrl)) {
+    console.warn(`[websub] refusing non-HTTPS hub for ${feed.feedUrl}`);
+    return;
+  }
 
   let { websubSecret: secret, websubCallbackToken: token } = feed;
   if (!secret || !token) {
@@ -207,6 +226,7 @@ export async function subscribeToHub(feed: FeedRow): Promise<void> {
 export async function unsubscribeFromHub(feed: FeedRow): Promise<void> {
   if (!env.PUBLIC_URL || !feed.websubHubUrl || !feed.websubTopicUrl || !feed.websubCallbackToken)
     return;
+  if (!isHttpsUrl(feed.websubHubUrl)) return;
   try {
     await postToHub(feed.websubHubUrl, {
       'hub.mode': 'unsubscribe',
