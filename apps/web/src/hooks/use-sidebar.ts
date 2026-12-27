@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
+import { SIDEBAR_COLLAPSED_STORAGE_KEY } from '@/lib/storage-keys';
 
-const STORAGE_KEY = 'reader:sidebar-collapsed';
+const STORAGE_KEY = SIDEBAR_COLLAPSED_STORAGE_KEY;
 
 function read(): boolean {
   try {

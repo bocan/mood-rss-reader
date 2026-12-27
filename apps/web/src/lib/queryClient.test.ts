@@ -1,12 +1,19 @@
-import { beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 const toast = vi.hoisted(() => Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }));
 vi.mock('sonner', () => ({ toast }));
 
 const { ApiRequestError } = await import('./api');
+const { SESSION_KEY } = await import('./client-cache');
+const { OFFLINE_API_CACHE } = await import('./offline-cache');
+const { persister } = await import('./persister');
 const { onMutationError, queryClient } = await import('./queryClient');
 
 beforeEach(() => vi.clearAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  Reflect.deleteProperty(window, 'caches');
+});
 
 test('a failed mutation toasts its meta errorMessage', () => {
   onMutationError(new Error('boom'), { errorMessage: 'Could not unsubscribe.' });
@@ -47,4 +54,71 @@ test('the app query client toasts any failed mutation', async () => {
   });
   await mutation.execute(undefined).catch(() => {});
   expect(toast.error).toHaveBeenCalledWith('Could not create the folder.', {});
+});
+
+function mockCacheBoundary() {
+  const removeClient = vi.spyOn(persister, 'removeClient').mockResolvedValue(undefined);
+  const deleteCache = vi.fn().mockResolvedValue(true);
+  Object.defineProperty(window, 'caches', {
+    configurable: true,
+    value: { delete: deleteCache },
+  });
+  return { removeClient, deleteCache };
+}
+
+test('a 401 from a data mutation expires the session and clears cached data', async () => {
+  const { removeClient, deleteCache } = mockCacheBoundary();
+  queryClient.setQueryData(SESSION_KEY, { id: 'u1' });
+  queryClient.setQueryData(['articles', {}], { pages: [] });
+  window.localStorage.setItem('rss-settings', '{}');
+
+  const mutation = queryClient.getMutationCache().build(queryClient, {
+    mutationFn: () => Promise.reject(new ApiRequestError(401, null, '/articles')),
+  });
+  await mutation.execute(undefined).catch(() => {});
+
+  await vi.waitFor(() => {
+    expect(queryClient.getQueryData(SESSION_KEY)).toBeNull();
+    expect(queryClient.getQueryData(['articles', {}])).toBeUndefined();
+    expect(window.localStorage.getItem('rss-settings')).toBeNull();
+  });
+  expect(removeClient).toHaveBeenCalled();
+  expect(deleteCache).toHaveBeenCalledWith(OFFLINE_API_CACHE);
+});
+
+test('a 401 from a query expires the session and clears cached data', async () => {
+  const { removeClient, deleteCache } = mockCacheBoundary();
+  queryClient.setQueryData(SESSION_KEY, { id: 'u1' });
+  queryClient.setQueryData(['feeds'], { items: [] });
+
+  await expect(
+    queryClient.fetchQuery({
+      queryKey: ['articles', 'expired'],
+      queryFn: () => Promise.reject(new ApiRequestError(401, null, '/articles')),
+    }),
+  ).rejects.toBeInstanceOf(ApiRequestError);
+
+  await vi.waitFor(() => {
+    expect(queryClient.getQueryData(SESSION_KEY)).toBeNull();
+    expect(queryClient.getQueryData(['feeds'])).toBeUndefined();
+    expect(removeClient).toHaveBeenCalled();
+    expect(deleteCache).toHaveBeenCalledWith(OFFLINE_API_CACHE);
+  });
+});
+
+test('a 401 from the login endpoint does not expire the session or clear data', async () => {
+  const { removeClient, deleteCache } = mockCacheBoundary();
+  queryClient.setQueryData(SESSION_KEY, { id: 'u1' });
+  queryClient.setQueryData(['articles', {}], { pages: [] });
+
+  const mutation = queryClient.getMutationCache().build(queryClient, {
+    mutationFn: () => Promise.reject(new ApiRequestError(401, null, '/auth/login')),
+    meta: { inlineError: true },
+  });
+  await mutation.execute(undefined).catch(() => {});
+
+  expect(queryClient.getQueryData(SESSION_KEY)).toEqual({ id: 'u1' });
+  expect(queryClient.getQueryData(['articles', {}])).toEqual({ pages: [] });
+  expect(removeClient).not.toHaveBeenCalled();
+  expect(deleteCache).not.toHaveBeenCalled();
 });

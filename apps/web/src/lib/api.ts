@@ -7,10 +7,16 @@ export class ApiRequestError extends Error {
   constructor(
     public readonly status: number,
     public readonly body: ApiError | null,
+    public readonly path = '',
   ) {
     super(body?.message ?? `Request failed with ${status}`);
     this.name = 'ApiRequestError';
   }
+}
+
+/** True for a 401 that means the session ended, not for bad login credentials. */
+export function isSessionExpiredError(error: unknown): boolean {
+  return error instanceof ApiRequestError && error.status === 401 && error.path !== '/auth/login';
 }
 
 interface RequestOptions extends Omit<RequestInit, 'body'> {
@@ -33,7 +39,7 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
 
   if (!res.ok) {
     const errorBody = (await res.json().catch(() => null)) as ApiError | null;
-    throw new ApiRequestError(res.status, errorBody);
+    throw new ApiRequestError(res.status, errorBody, path);
   }
 
   if (res.status === 204) return undefined as T;

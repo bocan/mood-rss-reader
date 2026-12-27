@@ -1,5 +1,6 @@
-import { MutationCache, QueryClient } from '@tanstack/react-query';
-import { ApiRequestError } from './api';
+import { MutationCache, QueryCache, QueryClient } from '@tanstack/react-query';
+import { ApiRequestError, isSessionExpiredError } from './api';
+import { expireSession } from './client-cache';
 import { errorText, notify, type MutationFeedbackMeta } from './notify';
 
 declare module '@tanstack/react-query' {
@@ -24,9 +25,16 @@ export function onMutationError(error: unknown, meta: MutationFeedbackMeta | und
 }
 
 export const queryClient = new QueryClient({
+  queryCache: new QueryCache({
+    onError: (error) => {
+      if (isSessionExpiredError(error)) void expireSession(queryClient);
+    },
+  }),
   mutationCache: new MutationCache({
-    onError: (error, _variables, _context, mutation) =>
-      onMutationError(error, mutation.options.meta),
+    onError: (error, _variables, _context, mutation) => {
+      onMutationError(error, mutation.options.meta);
+      if (isSessionExpiredError(error)) void expireSession(queryClient);
+    },
   }),
   defaultOptions: {
     queries: {

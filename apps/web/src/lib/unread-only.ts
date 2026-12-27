@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useSettings } from './settings';
+import { LEGACY_UNREAD_ONLY_KEY } from './storage-keys';
 
 /** Where the toolbar kept "unread only" before it moved to settings (#18). */
-export const LEGACY_UNREAD_ONLY_KEY = 'reader:unread-only';
+export { LEGACY_UNREAD_ONLY_KEY };
 
 function readLegacy(): string | null {
   try {
