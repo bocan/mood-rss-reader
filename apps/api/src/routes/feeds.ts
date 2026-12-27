@@ -13,6 +13,7 @@ import { db } from '../db/index.js';
 import { feeds, filterRules, folders, savedSearches, subscriptions } from '../db/schema.js';
 import { deleteFeedIfUnused } from '../lib/feed-cleanup.js';
 import { discoverFeedCandidates, fetchAndStoreFeed, normalizeFeedUrl } from '../lib/feed-fetch.js';
+import { outboundRateLimit } from '../lib/outbound-rate-limit.js';
 import {
   dropNewFeedIfUnused,
   feedQuotaError,
@@ -30,6 +31,22 @@ import { getUnreadCountsByFeed } from '../lib/unread-counts.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const notFound = { error: 'NotFound', message: 'Not found', statusCode: 404 } as const;
+
+export const FEEDS_FETCH_RATE_LIMITS = {
+  refreshAll: outboundRateLimit(6, '1 minute'),
+  refreshOne: outboundRateLimit(30, '1 minute'),
+  discover: outboundRateLimit(30, '1 minute'),
+  subscribe: outboundRateLimit(30, '1 minute'),
+  changeUrl: outboundRateLimit(10, '1 minute'),
+} as const;
+
+export const BULK_REFRESH_LIMITS = {
+  maxFeeds: 200,
+  budgetMs: 30_000,
+} as const;
+
+// One bulk refresh per user at a time in this process.
+const bulkRefreshes = new Set<string>();
 
 /** The GET /feeds columns for one subscription (without its unread count). */
 const subscriptionColumns = {
@@ -125,138 +142,176 @@ export async function feedRoutes(app: FastifyInstance): Promise<void> {
   });
 
   // Force-fetch all of the caller's feeds right now, bypassing per-feed poll
-  // intervals (the "Fetch now" button). Bounded concurrency; returns when done
-  // so the client can refresh its views and see errors/new articles immediately.
-  app.post('/feeds/refresh', auth, async (request) => {
-    const userId = request.user!.id;
-    const subs = await db
-      .select({ feedId: subscriptions.feedId })
-      .from(subscriptions)
-      .where(eq(subscriptions.userId, userId));
-    const feedIds = [...new Set(subs.map((s) => s.feedId))];
-    if (feedIds.length === 0) return { refreshed: 0 };
-
-    const feedRows = await db.select().from(feeds).where(inArray(feeds.id, feedIds));
-    let index = 0;
-    const worker = async (): Promise<void> => {
-      while (index < feedRows.length) {
-        const feed = feedRows[index++];
-        if (feed) await fetchAndStoreFeed(feed); // records errors on the row, never throws
+  // intervals (the "Fetch now" button). One run per user at a time, bounded
+  // concurrency, and bounded feed count and duration; returns when done so the
+  // client can refresh its views and see errors/new articles immediately.
+  app.post(
+    '/feeds/refresh',
+    { ...auth, config: { rateLimit: FEEDS_FETCH_RATE_LIMITS.refreshAll } },
+    async (request, reply) => {
+      const userId = request.user!.id;
+      if (bulkRefreshes.has(userId)) {
+        return reply.code(409).send({
+          error: 'refresh_in_progress',
+          message: 'A feed refresh is already running.',
+          statusCode: 409,
+        });
       }
-    };
-    await Promise.all(Array.from({ length: Math.min(8, feedRows.length) }, worker));
-    return { refreshed: feedRows.length };
-  });
+      bulkRefreshes.add(userId);
+      try {
+        const subs = await db
+          .select({ feedId: subscriptions.feedId })
+          .from(subscriptions)
+          .where(eq(subscriptions.userId, userId))
+          .orderBy(asc(subscriptions.position), asc(subscriptions.createdAt));
+        const feedIds = [...new Set(subs.map((s) => s.feedId))].slice(
+          0,
+          BULK_REFRESH_LIMITS.maxFeeds,
+        );
+        if (feedIds.length === 0) return { refreshed: 0 };
+
+        const feedRows = await db.select().from(feeds).where(inArray(feeds.id, feedIds));
+        const deadline = Date.now() + BULK_REFRESH_LIMITS.budgetMs;
+        let index = 0;
+        let refreshed = 0;
+        const worker = async (): Promise<void> => {
+          while (index < feedRows.length && Date.now() < deadline) {
+            const feed = feedRows[index++];
+            if (feed) {
+              await fetchAndStoreFeed(feed); // records errors on the row, never throws
+              refreshed++;
+            }
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(8, feedRows.length) }, worker));
+        return { refreshed };
+      } finally {
+        bulkRefreshes.delete(userId);
+      }
+    },
+  );
 
   // Fetch one of the caller's feeds right now ("Retry now", #29). Returns the
   // subscription row afterwards, with the new error or none.
-  app.post('/feeds/:id/refresh', auth, async (request, reply) => {
-    const { id } = request.params as { id: string };
-    const userId = request.user!.id;
-    if (!UUID_RE.test(id)) return reply.code(404).send(notFound);
-    const [row] = await db
-      .select({ feed: feeds })
-      .from(subscriptions)
-      .innerJoin(feeds, eq(subscriptions.feedId, feeds.id))
-      .where(and(eq(subscriptions.id, id), eq(subscriptions.userId, userId)))
-      .limit(1);
-    if (!row) return reply.code(404).send(notFound);
-    await fetchAndStoreFeed(row.feed); // records errors on the row, never throws
-    return (await subscriptionRow(id, userId))!;
-  });
+  app.post(
+    '/feeds/:id/refresh',
+    { ...auth, config: { rateLimit: FEEDS_FETCH_RATE_LIMITS.refreshOne } },
+    async (request, reply) => {
+      const { id } = request.params as { id: string };
+      const userId = request.user!.id;
+      if (!UUID_RE.test(id)) return reply.code(404).send(notFound);
+      const [row] = await db
+        .select({ feed: feeds })
+        .from(subscriptions)
+        .innerJoin(feeds, eq(subscriptions.feedId, feeds.id))
+        .where(and(eq(subscriptions.id, id), eq(subscriptions.userId, userId)))
+        .limit(1);
+      if (!row) return reply.code(404).send(notFound);
+      await fetchAndStoreFeed(row.feed); // records errors on the row, never throws
+      return (await subscriptionRow(id, userId))!;
+    },
+  );
 
   // Discover feed candidates for a URL (feed or homepage). POST because it
   // performs outbound requests; it writes no database rows.
-  app.post('/feeds/discover', auth, async (request) => {
-    const { url } = discoverFeedsQuerySchema.parse(request.body);
-    const candidates = await discoverFeedCandidates(url);
-    return { candidates };
-  });
+  app.post(
+    '/feeds/discover',
+    { ...auth, config: { rateLimit: FEEDS_FETCH_RATE_LIMITS.discover } },
+    async (request) => {
+      const { url } = discoverFeedsQuerySchema.parse(request.body);
+      const candidates = await discoverFeedCandidates(url);
+      return { candidates };
+    },
+  );
 
   // Subscribe to a feed or homepage URL. Resolves the real feed, fetches it once
   // synchronously so metadata + initial articles are populated on return, and
   // deduplicates the global feed row across users.
-  app.post('/feeds', auth, async (request, reply) => {
-    const input = subscribeSchema.parse(request.body);
-    const userId = request.user!.id;
-    if (input.folderId != null && !(await ownsFolder(userId, input.folderId))) {
-      return reply.code(400).send(invalidFolder);
-    }
-    const quota = await subscriptionQuotaError(userId);
-    if (quota) return reply.code(400).send(quota);
-    // Canonical form so slash/case variants of a known feed match its row.
-    const inputUrl = normalizeFeedUrl(input.url);
+  app.post(
+    '/feeds',
+    { ...auth, config: { rateLimit: FEEDS_FETCH_RATE_LIMITS.subscribe } },
+    async (request, reply) => {
+      const input = subscribeSchema.parse(request.body);
+      const userId = request.user!.id;
+      if (input.folderId != null && !(await ownsFolder(userId, input.folderId))) {
+        return reply.code(400).send(invalidFolder);
+      }
+      const quota = await subscriptionQuotaError(userId);
+      if (quota) return reply.code(400).send(quota);
+      // Canonical form so slash/case variants of a known feed match its row.
+      const inputUrl = normalizeFeedUrl(input.url);
 
-    // Fast path: an existing feed for the pasted URL. Skip discovery + fetch.
-    let feedRow = (await db.select().from(feeds).where(eq(feeds.feedUrl, inputUrl)).limit(1))[0];
-    let newFeedId: string | null = null;
+      // Fast path: an existing feed for the pasted URL. Skip discovery + fetch.
+      let feedRow = (await db.select().from(feeds).where(eq(feeds.feedUrl, inputUrl)).limit(1))[0];
+      let newFeedId: string | null = null;
 
-    if (!feedRow) {
-      const candidates = await discoverFeedCandidates(inputUrl);
-      if (candidates.length === 0) {
-        return reply.code(422).send({
-          error: 'no_feed_found',
-          message: 'No feed found at that URL.',
-          statusCode: 422,
+      if (!feedRow) {
+        const candidates = await discoverFeedCandidates(inputUrl);
+        if (candidates.length === 0) {
+          return reply.code(422).send({
+            error: 'no_feed_found',
+            message: 'No feed found at that URL.',
+            statusCode: 422,
+          });
+        }
+        if (candidates.length > 1) {
+          // Superset of ApiError so the field survives the client error wrapper.
+          return reply.code(409).send({
+            error: 'ambiguous_feed',
+            message: 'Multiple feeds found; choose one.',
+            statusCode: 409,
+            candidates,
+          });
+        }
+
+        const feedUrl = normalizeFeedUrl(candidates[0]!.feedUrl);
+        // The resolved URL may already exist (homepage pasted, feed already known).
+        const existing = (
+          await db.select().from(feeds).where(eq(feeds.feedUrl, feedUrl)).limit(1)
+        )[0];
+        if (existing) {
+          feedRow = existing;
+        } else {
+          const feedQuota = await feedQuotaError(userId);
+          if (feedQuota) return reply.code(400).send(feedQuota);
+          const [inserted] = await db
+            .insert(feeds)
+            .values({ feedUrl, createdByUserId: userId })
+            .onConflictDoUpdate({ target: feeds.feedUrl, set: { updatedAt: new Date() } })
+            .returning();
+          newFeedId = inserted!.id;
+          await fetchAndStoreFeed(inserted!);
+          feedRow = (await db.select().from(feeds).where(eq(feeds.id, inserted!.id)).limit(1))[0]!;
+        }
+      }
+
+      const feedId = feedRow.id;
+      let subscription: typeof subscriptions.$inferSelect | null;
+      try {
+        subscription = await withUserQuota(userId, async (tx) => {
+          const [row] = await tx
+            .insert(subscriptions)
+            .values({
+              userId,
+              feedId,
+              folderId: input.folderId ?? null,
+              customTitle: input.title ?? null,
+            })
+            .onConflictDoNothing({ target: [subscriptions.userId, subscriptions.feedId] })
+            .returning();
+          return row ?? null;
         });
+      } catch (err) {
+        if (newFeedId) await dropNewFeedIfUnused(newFeedId);
+        throw err;
       }
-      if (candidates.length > 1) {
-        // Superset of ApiError so the field survives the client error wrapper.
-        return reply.code(409).send({
-          error: 'ambiguous_feed',
-          message: 'Multiple feeds found; choose one.',
-          statusCode: 409,
-          candidates,
-        });
-      }
+      // The feed's articles were stored before this user subscribed, so their
+      // filter rules have not seen them yet (SPEC-025).
+      if (subscription) await applyRulesToNewSubscription(userId, feedId);
 
-      const feedUrl = normalizeFeedUrl(candidates[0]!.feedUrl);
-      // The resolved URL may already exist (homepage pasted, feed already known).
-      const existing = (
-        await db.select().from(feeds).where(eq(feeds.feedUrl, feedUrl)).limit(1)
-      )[0];
-      if (existing) {
-        feedRow = existing;
-      } else {
-        const feedQuota = await feedQuotaError(userId);
-        if (feedQuota) return reply.code(400).send(feedQuota);
-        const [inserted] = await db
-          .insert(feeds)
-          .values({ feedUrl, createdByUserId: userId })
-          .onConflictDoUpdate({ target: feeds.feedUrl, set: { updatedAt: new Date() } })
-          .returning();
-        newFeedId = inserted!.id;
-        await fetchAndStoreFeed(inserted!);
-        feedRow = (await db.select().from(feeds).where(eq(feeds.id, inserted!.id)).limit(1))[0]!;
-      }
-    }
-
-    const feedId = feedRow.id;
-    let subscription: typeof subscriptions.$inferSelect | null;
-    try {
-      subscription = await withUserQuota(userId, async (tx) => {
-        const [row] = await tx
-          .insert(subscriptions)
-          .values({
-            userId,
-            feedId,
-            folderId: input.folderId ?? null,
-            customTitle: input.title ?? null,
-          })
-          .onConflictDoNothing({ target: [subscriptions.userId, subscriptions.feedId] })
-          .returning();
-        return row ?? null;
-      });
-    } catch (err) {
-      if (newFeedId) await dropNewFeedIfUnused(newFeedId);
-      throw err;
-    }
-    // The feed's articles were stored before this user subscribed, so their
-    // filter rules have not seen them yet (SPEC-025).
-    if (subscription) await applyRulesToNewSubscription(userId, feedId);
-
-    return reply.code(201).send({ subscription, feed: clientFeed(feedRow) });
-  });
+      return reply.code(201).send({ subscription, feed: clientFeed(feedRow) });
+    },
+  );
 
   // Move / rename / reorder a subscription. :id is the subscription id.
   // Returns the enriched row (same shape as a GET /feeds item) so the client can
@@ -333,91 +388,98 @@ export async function feedRoutes(app: FastifyInstance): Promise<void> {
   // feed, validates it by fetching, moves the subscription, and drops the old
   // feed only when no subscribers or retained stars/shares remain. Never
   // mutates a shared feed's URL.
-  app.patch<{ Params: { id: string } }>('/feeds/:id/url', auth, async (request, reply) => {
-    const { id } = request.params;
-    const feedUrl = normalizeFeedUrl(changeFeedUrlSchema.parse(request.body).feedUrl);
-    const userId = request.user!.id;
-    if (!UUID_RE.test(id)) return reply.code(404).send(notFound);
+  app.patch<{ Params: { id: string } }>(
+    '/feeds/:id/url',
+    { ...auth, config: { rateLimit: FEEDS_FETCH_RATE_LIMITS.changeUrl } },
+    async (request, reply) => {
+      const { id } = request.params;
+      const feedUrl = normalizeFeedUrl(changeFeedUrlSchema.parse(request.body).feedUrl);
+      const userId = request.user!.id;
+      if (!UUID_RE.test(id)) return reply.code(404).send(notFound);
 
-    const [sub] = await db
-      .select({ feedId: subscriptions.feedId, currentUrl: feeds.feedUrl })
-      .from(subscriptions)
-      .innerJoin(feeds, eq(subscriptions.feedId, feeds.id))
-      .where(and(eq(subscriptions.id, id), eq(subscriptions.userId, userId)))
-      .limit(1);
-    if (!sub) return reply.code(404).send(notFound);
-    if (sub.currentUrl === feedUrl) return (await subscriptionRow(id, userId))!; // no-op
+      const [sub] = await db
+        .select({ feedId: subscriptions.feedId, currentUrl: feeds.feedUrl })
+        .from(subscriptions)
+        .innerJoin(feeds, eq(subscriptions.feedId, feeds.id))
+        .where(and(eq(subscriptions.id, id), eq(subscriptions.userId, userId)))
+        .limit(1);
+      if (!sub) return reply.code(404).send(notFound);
+      if (sub.currentUrl === feedUrl) return (await subscriptionRow(id, userId))!; // no-op
 
-    // Resolve the target feed, creating and validating it when new.
-    let [target] = await db.select().from(feeds).where(eq(feeds.feedUrl, feedUrl)).limit(1);
-    let newFeedId: string | null = null;
-    if (!target) {
-      // The move gives up the old feed, so that one does not count.
-      const feedQuota = await feedQuotaError(userId, sub.feedId);
-      if (feedQuota) return reply.code(400).send(feedQuota);
-      const [created] = await db
-        .insert(feeds)
-        .values({ feedUrl, createdByUserId: userId })
-        .onConflictDoUpdate({ target: feeds.feedUrl, set: { updatedAt: new Date() } })
-        .returning();
-      newFeedId = created!.id;
-      await fetchAndStoreFeed(created!);
-      [target] = await db.select().from(feeds).where(eq(feeds.id, created!.id)).limit(1);
-      if (target!.lastError) {
-        // Not a valid/reachable feed: drop the orphan row we just made and reject.
-        await dropNewFeedIfUnused(newFeedId);
-        return reply.code(422).send({
-          error: 'invalid_feed',
-          message: `Could not fetch a valid feed at that URL: ${target!.lastError}`,
-          statusCode: 422,
+      // Resolve the target feed, creating and validating it when new.
+      let [target] = await db.select().from(feeds).where(eq(feeds.feedUrl, feedUrl)).limit(1);
+      let newFeedId: string | null = null;
+      if (!target) {
+        // The move gives up the old feed, so that one does not count.
+        const feedQuota = await feedQuotaError(userId, sub.feedId);
+        if (feedQuota) return reply.code(400).send(feedQuota);
+        const [created] = await db
+          .insert(feeds)
+          .values({ feedUrl, createdByUserId: userId })
+          .onConflictDoUpdate({ target: feeds.feedUrl, set: { updatedAt: new Date() } })
+          .returning();
+        newFeedId = created!.id;
+        await fetchAndStoreFeed(created!);
+        [target] = await db.select().from(feeds).where(eq(feeds.id, created!.id)).limit(1);
+        if (target!.lastError) {
+          // Not a valid/reachable feed: drop the orphan row we just made and reject.
+          await dropNewFeedIfUnused(newFeedId);
+          return reply.code(422).send({
+            error: 'invalid_feed',
+            message: `Could not fetch a valid feed at that URL: ${target!.lastError}`,
+            statusCode: 422,
+          });
+        }
+      } else if (target.lastFetchedAt === null) {
+        await fetchAndStoreFeed(target);
+      }
+
+      if (target!.id === sub.feedId) return (await subscriptionRow(id, userId))!;
+
+      // Guard the (userId, feedId) unique index.
+      const [dupe] = await db
+        .select({ id: subscriptions.id })
+        .from(subscriptions)
+        .where(and(eq(subscriptions.userId, userId), eq(subscriptions.feedId, target!.id)))
+        .limit(1);
+      if (dupe) {
+        return reply.code(409).send({
+          error: 'already_subscribed',
+          message: 'You are already subscribed to the feed at that URL',
+          statusCode: 409,
         });
       }
-    } else if (target.lastFetchedAt === null) {
-      await fetchAndStoreFeed(target);
-    }
 
-    if (target!.id === sub.feedId) return (await subscriptionRow(id, userId))!;
+      const oldFeedId = sub.feedId;
+      try {
+        await withUserQuota(userId, async (tx) => {
+          await tx
+            .update(subscriptions)
+            .set({ feedId: target!.id })
+            .where(eq(subscriptions.id, id));
+          // Keep the caller's scoped rules and saved searches attached to the
+          // feed they still follow, not to the old feed row.
+          await tx
+            .update(filterRules)
+            .set({ feedId: target!.id })
+            .where(and(eq(filterRules.userId, userId), eq(filterRules.feedId, oldFeedId)));
+          await tx
+            .update(savedSearches)
+            .set({ feedId: target!.id })
+            .where(and(eq(savedSearches.userId, userId), eq(savedSearches.feedId, oldFeedId)));
+        });
+      } catch (err) {
+        if (newFeedId) await dropNewFeedIfUnused(newFeedId);
+        throw err;
+      }
 
-    // Guard the (userId, feedId) unique index.
-    const [dupe] = await db
-      .select({ id: subscriptions.id })
-      .from(subscriptions)
-      .where(and(eq(subscriptions.userId, userId), eq(subscriptions.feedId, target!.id)))
-      .limit(1);
-    if (dupe) {
-      return reply.code(409).send({
-        error: 'already_subscribed',
-        message: 'You are already subscribed to the feed at that URL',
-        statusCode: 409,
-      });
-    }
+      // Drop the previous feed only when it has no subscribers and no retained
+      // stars or shares. Saved articles must survive a URL change.
+      await deleteFeedIfUnused(oldFeedId);
 
-    const oldFeedId = sub.feedId;
-    try {
-      await withUserQuota(userId, async (tx) => {
-        await tx.update(subscriptions).set({ feedId: target!.id }).where(eq(subscriptions.id, id));
-        // Keep the caller's scoped rules and saved searches attached to the
-        // feed they still follow, not to the old feed row.
-        await tx
-          .update(filterRules)
-          .set({ feedId: target!.id })
-          .where(and(eq(filterRules.userId, userId), eq(filterRules.feedId, oldFeedId)));
-        await tx
-          .update(savedSearches)
-          .set({ feedId: target!.id })
-          .where(and(eq(savedSearches.userId, userId), eq(savedSearches.feedId, oldFeedId)));
-      });
-    } catch (err) {
-      if (newFeedId) await dropNewFeedIfUnused(newFeedId);
-      throw err;
-    }
-
-    // Drop the previous feed only when it has no subscribers and no retained
-    // stars or shares. Saved articles must survive a URL change.
-    await deleteFeedIfUnused(oldFeedId);
-
-    return (await subscriptionRow(id, userId))!;
-  });
+      return (await subscriptionRow(id, userId))!;
+    },
+  );
 
   // Unsubscribe (removes only this user's subscription, not the shared feed).
   app.delete('/feeds/:id', auth, async (request, reply) => {

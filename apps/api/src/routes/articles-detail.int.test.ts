@@ -6,6 +6,7 @@ const extractMock = vi.hoisted(() => vi.fn<(url: string) => Promise<string | nul
 vi.mock('../lib/readability.js', () => ({ extractReadableHtml: extractMock }));
 
 const { buildApp } = await import('../app.js');
+const { ARTICLE_FETCH_RATE_LIMITS } = await import('./articles.js');
 const { loginAs, resetDb, seedArticle, seedFeed, seedSubscription, seedUser, seedArticleState } =
   await import('../../test/helpers.js');
 
@@ -289,6 +290,29 @@ test('readable refresh on a dead page keeps the stored copy', async () => {
   });
   expect(res.json().readableHtml).toBe('<p>taken while alive</p>');
   expect(extractMock).toHaveBeenCalledTimes(1);
+});
+
+test('POST /articles/:id/embeddable is rate limited per user', async () => {
+  const { article, cookie } = await subscribedArticle({
+    url: 'http://127.0.0.1:18099/page.html',
+  });
+  const max = ARTICLE_FETCH_RATE_LIMITS.embeddable.max;
+  for (let i = 0; i < max; i++) {
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/articles/${article.id}/embeddable`,
+      headers: { cookie },
+      payload: {},
+    });
+    expect(res.statusCode).toBe(200);
+  }
+  const blocked = await app.inject({
+    method: 'POST',
+    url: `/api/articles/${article.id}/embeddable`,
+    headers: { cookie },
+    payload: {},
+  });
+  expect(blocked.statusCode).toBe(429);
 });
 
 test('readable POST enforces subscription scope (404, no extract)', async () => {

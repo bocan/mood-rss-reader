@@ -12,6 +12,7 @@ vi.mock('../lib/feed-fetch.js', async (importOriginal) => {
 });
 
 const { buildApp } = await import('../app.js');
+const { FEEDS_FETCH_RATE_LIMITS } = await import('./feeds.js');
 const { db } = await import('../db/index.js');
 const { articles, articleStates, feeds, filterRules, savedSearches, subscriptions } =
   await import('../db/schema.js');
@@ -264,6 +265,55 @@ test('POST /feeds/refresh force-fetches all of the caller’s feeds only', async
   expect(fetchAndStoreFeed).toHaveBeenCalledTimes(2);
   const fetched = fetchAndStoreFeed.mock.calls.map((c) => c[0]!.id).sort();
   expect(fetched).toEqual([f1.id, f2.id].sort());
+});
+
+test('rejects a second bulk refresh for the same user while one is running', async () => {
+  const user = await seedUser();
+  const feed = await seedFeed();
+  await seedSubscription(user.id, feed.id);
+  const cookie = await loginAs(user);
+  let release: () => void = () => {};
+  fetchAndStoreFeed.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+  );
+
+  const first = app.inject({ method: 'POST', url: '/api/feeds/refresh', headers: { cookie } });
+  await vi.waitFor(() => expect(fetchAndStoreFeed).toHaveBeenCalledTimes(1));
+  const second = await app.inject({
+    method: 'POST',
+    url: '/api/feeds/refresh',
+    headers: { cookie },
+  });
+  expect(second.statusCode).toBe(409);
+  expect(second.json()).toMatchObject({ error: 'refresh_in_progress' });
+
+  release();
+  const res = await first;
+  expect(res.statusCode).toBe(200);
+  expect(res.json().refreshed).toBe(1);
+});
+
+test('POST /feeds/refresh is rate limited per user', async () => {
+  const user = await seedUser();
+  const cookie = await loginAs(user);
+  const max = FEEDS_FETCH_RATE_LIMITS.refreshAll.max;
+  for (let i = 0; i < max; i++) {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/feeds/refresh',
+      headers: { cookie },
+    });
+    expect(res.statusCode).toBe(200);
+  }
+  const blocked = await app.inject({
+    method: 'POST',
+    url: '/api/feeds/refresh',
+    headers: { cookie },
+  });
+  expect(blocked.statusCode).toBe(429);
 });
 
 test('blocks creating a new feed over the per-user feed quota', async () => {

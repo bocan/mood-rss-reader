@@ -24,11 +24,17 @@ import {
 } from '../lib/cursor.js';
 import { checkEmbeddable } from '../lib/embeddable.js';
 import { folderScopeIds, resolveSubscribedFeedIds } from '../lib/feed-scope.js';
+import { outboundRateLimit } from '../lib/outbound-rate-limit.js';
 import { ensureReadableSnapshot } from '../lib/readable-snapshot.js';
 import { pastFirehoseExpiry } from '../lib/unread-counts.js';
 import { appOrigin } from './profile.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export const ARTICLE_FETCH_RATE_LIMITS = {
+  readable: outboundRateLimit(30, '1 minute'),
+  embeddable: outboundRateLimit(30, '1 minute'),
+} as const;
 
 /**
  * Who may open an article: a subscriber to its feed, or a user with their own
@@ -367,25 +373,33 @@ export async function articleRoutes(app: FastifyInstance): Promise<void> {
 
   // Extract the Simplified view snapshot, or force a refresh. This is a POST
   // because it fetches the external page and writes the snapshot.
-  app.post('/articles/:id/readable', auth, async (request, reply) => {
-    const { id } = request.params as { id: string };
-    const input = readableQuerySchema.parse(request.body ?? {});
-    const detail = await loadArticleDetail(request.user!.id, id);
-    if (!detail) return reply.code(404).send(notFound);
-    const snapshot = await ensureReadableSnapshot(id, { force: input.refresh ?? false });
-    return { ...detail, ...snapshot };
-  });
+  app.post(
+    '/articles/:id/readable',
+    { ...auth, config: { rateLimit: ARTICLE_FETCH_RATE_LIMITS.readable } },
+    async (request, reply) => {
+      const { id } = request.params as { id: string };
+      const input = readableQuerySchema.parse(request.body ?? {});
+      const detail = await loadArticleDetail(request.user!.id, id);
+      if (!detail) return reply.code(404).send(notFound);
+      const snapshot = await ensureReadableSnapshot(id, { force: input.refresh ?? false });
+      return { ...detail, ...snapshot };
+    },
+  );
 
   // For the Web view: may the article's own page show in a frame here? Many
   // sites forbid it with a response header, and the browser then shows an
   // empty frame with no reason. POST because it performs an outbound request.
-  app.post('/articles/:id/embeddable', auth, async (request, reply) => {
-    const { id } = request.params as { id: string };
-    const detail = await loadArticleDetail(request.user!.id, id);
-    if (!detail) return reply.code(404).send(notFound);
-    if (!detail.url) return { embeddable: false, reason: null } satisfies ArticleEmbeddable;
-    return checkEmbeddable(detail.url, appOrigin());
-  });
+  app.post(
+    '/articles/:id/embeddable',
+    { ...auth, config: { rateLimit: ARTICLE_FETCH_RATE_LIMITS.embeddable } },
+    async (request, reply) => {
+      const { id } = request.params as { id: string };
+      const detail = await loadArticleDetail(request.user!.id, id);
+      if (!detail) return reply.code(404).send(notFound);
+      if (!detail.url) return { embeddable: false, reason: null } satisfies ArticleEmbeddable;
+      return checkEmbeddable(detail.url, appOrigin());
+    },
+  );
 
   // Bulk mark-as-read across a feed, a folder's feeds, a tier, or All items, optionally
   // only items older than `before` and only items already stored by
