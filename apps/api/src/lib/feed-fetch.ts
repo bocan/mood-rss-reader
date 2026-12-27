@@ -688,6 +688,8 @@ export async function storeNewArticles(feedId: string, rows: NewArticleInsert[])
           author: articles.author,
           contentText: articles.contentText,
           summary: articles.summary,
+          publishedAt: articles.publishedAt,
+          fetchedAt: articles.fetchedAt,
           // Postgres sets xmax only on a row the upsert UPDATED (a gap filled
           // above), so xmax = 0 means this call inserted it.
           inserted: sql<boolean>`(xmax = 0)`,
