@@ -15,18 +15,19 @@ for (const candidate of ['.env', resolve(process.cwd(), '../../.env')]) {
   }
 }
 
-const envSchema = z.object({
+const httpOriginSchema = z
+  .url()
+  .refine((value) => normalizeHttpOrigin(value) !== null, 'Must be an http(s) origin')
+  .transform((value) => normalizeHttpOrigin(value)!);
+
+export const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
 
   API_PORT: z.coerce.number().int().positive().default(3000),
   API_HOST: z.string().default('0.0.0.0'),
   // Public web origin for CORS and CSRF checks. Normalized to scheme + host
   // (+ port) so a trailing slash or path cannot make CORS and CSRF disagree.
-  APP_ORIGIN: z
-    .url()
-    .refine((value) => normalizeHttpOrigin(value) !== null, 'Must be an http(s) origin')
-    .transform((value) => normalizeHttpOrigin(value)!)
-    .default('http://localhost:5173'),
+  APP_ORIGIN: httpOriginSchema.default('http://localhost:5173'),
 
   DATABASE_URL: z.string().min(1),
 
@@ -63,11 +64,11 @@ const envSchema = z.object({
   // during their restore window, so cycles cannot grow storage without bound.
   MAX_CREATED_FEEDS_PER_USER: z.coerce.number().int().positive().default(5000),
 
-  // Public base URL of this instance (scheme + host, no trailing slash).
+  // Public origin of this instance (scheme + host, normalized).
   // Used for absolute links on the public share pages/feeds (SPEC-019).
   // When unset, public routes use APP_ORIGIN. Request Host headers are never
   // used to build links.
-  PUBLIC_URL: z.url().optional(),
+  PUBLIC_URL: httpOriginSchema.optional(),
 
   // Comma-separated IP addresses or CIDRs of reverse proxies whose
   // X-Forwarded-* headers are trusted. Empty or unset trusts no proxy.
