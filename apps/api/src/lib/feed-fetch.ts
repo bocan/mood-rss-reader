@@ -642,8 +642,10 @@ export async function discoverFeedCandidates(url: string): Promise<FeedCandidate
  * The single article-insert path, shared by polling and WebSub pushes
  * (SPEC-021). Known articles are left alone, except to fill a gap from a
  * later fetch (an enclosure or a body) while the item is still in the feed.
- * The setWhere keeps this a no-op write on every ordinary poll. New articles
- * then go through each subscriber's filter rules (SPEC-025).
+ * When a body fills a gap, its derived text, summary, image, and sanitizer
+ * stamps update in the same write. The setWhere keeps this a no-op write on
+ * every ordinary poll. New articles then go through each subscriber's filter
+ * rules (SPEC-025).
  *
  * All batches are one transaction. The rules see an article only in the call
  * that inserts it, so a batch that stayed after a later one failed would never
@@ -665,11 +667,17 @@ export async function storeNewArticles(feedId: string, rows: NewArticleInsert[])
           // A stored article never changes, except to fill a gap from a later
           // fetch: an enclosure, or a body (#47: rows stored before HTML summaries
           // became the body, which is still in the feed). Each field keeps its
-          // stored value when it has one.
+          // stored value when it has one; a body fill also refreshes the fields
+          // derived from the body (#317).
           set: {
             enclosureUrl: sql`coalesce(${articles.enclosureUrl}, excluded.enclosure_url)`,
             enclosureType: sql`case when ${articles.enclosureUrl} is null then excluded.enclosure_type else ${articles.enclosureType} end`,
             contentHtml: sql`coalesce(${articles.contentHtml}, excluded.content_html)`,
+            contentText: sql`case when ${articles.contentHtml} is null and excluded.content_html is not null then excluded.content_text else ${articles.contentText} end`,
+            summary: sql`case when ${articles.contentHtml} is null and excluded.content_html is not null then excluded.summary else ${articles.summary} end`,
+            imageUrl: sql`case when ${articles.contentHtml} is null and excluded.content_html is not null then excluded.image_url else ${articles.imageUrl} end`,
+            sanitizedAt: sql`case when ${articles.contentHtml} is null and excluded.content_html is not null then excluded.sanitized_at else ${articles.sanitizedAt} end`,
+            sanitizerVersion: sql`case when ${articles.contentHtml} is null and excluded.content_html is not null then excluded.sanitizer_version else ${articles.sanitizerVersion} end`,
           },
           setWhere: sql`(${articles.enclosureUrl} is null and excluded.enclosure_url is not null)
             or (${articles.contentHtml} is null and excluded.content_html is not null)`,

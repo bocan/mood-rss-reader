@@ -245,16 +245,26 @@ test('POST /feeds/:id/refresh fetches that one feed and returns its new state', 
 
 // #47: rows stored before an HTML summary became the body get it on the next
 // fetch, while the entry is still in the feed. A stored body never changes.
+// #317: the body fill also refreshes the fields derived from the body.
 test('a later fetch fills a missing body from an HTML summary, and keeps a stored one', async () => {
   const feed = await seedFeed();
-  const empty = await seedArticle(feed.id, { guid: 'https://ex.com/1', summary: 'Hello world.' });
+  const oldSummary = '<p>Old summary</p>';
+  const empty = await seedArticle(feed.id, {
+    guid: 'https://ex.com/1',
+    summary: oldSummary,
+    contentText: 'Old text',
+  });
   const kept = await seedArticle(feed.id, {
     guid: 'https://ex.com/2',
     contentHtml: '<p>Stored</p>',
+    summary: oldSummary,
+    contentText: 'Stored text',
+    sanitizerVersion: 1,
   });
   const entry = (id: string) =>
     `<entry><id>${id}</id><title>t</title><link href="${id}"/><updated>2026-01-01T00:00:00Z</updated>` +
-    `<summary type="html">&lt;p&gt;Hello &lt;em&gt;world&lt;/em&gt;.&lt;/p&gt;</summary></entry>`;
+    `<summary type="html">&lt;p&gt;Hello &lt;em&gt;world&lt;/em&gt;.&lt;/p&gt;` +
+    `&lt;img src="https://cdn.example/card.jpg"&gt;</summary></entry>`;
   responses.set(feed.feedUrl, {
     statusCode: 200,
     body:
@@ -266,10 +276,55 @@ test('a later fetch fills a missing body from an HTML summary, and keeps a store
 
   await fetchAndStoreFeed(feed);
 
-  const body = async (id: string) =>
-    (await db.select().from(articles).where(eq(articles.id, id)))[0]!.contentHtml;
-  expect(await body(empty.id)).toBe('<p>Hello <em>world</em>.</p>');
-  expect(await body(kept.id)).toBe('<p>Stored</p>');
+  const row = async (id: string) =>
+    (await db.select().from(articles).where(eq(articles.id, id)))[0]!;
+  const filled = await row(empty.id);
+  expect(filled.contentHtml).toBe(
+    '<p>Hello <em>world</em>.</p><img src="https://cdn.example/card.jpg" loading="lazy" decoding="async" />',
+  );
+  expect(filled.contentText).toBe('Hello world.');
+  expect(filled.summary).toBe('Hello world.');
+  expect(filled.imageUrl).toBe('https://cdn.example/card.jpg');
+  expect(filled.sanitizedAt).not.toBeNull();
+  expect(filled.sanitizerVersion).toBeGreaterThan(1);
+
+  const unchanged = await row(kept.id);
+  expect(unchanged.contentHtml).toBe('<p>Stored</p>');
+  expect(unchanged.contentText).toBe('Stored text');
+  expect(unchanged.summary).toBe(oldSummary);
+  expect(unchanged.imageUrl).toBeNull();
+  expect(unchanged.sanitizedAt).toBeNull();
+  expect(unchanged.sanitizerVersion).toBe(1);
+});
+
+test('filling only an enclosure leaves stored body-derived fields alone', async () => {
+  const feed = await seedFeed();
+  const stored = await seedArticle(feed.id, {
+    guid: 'g1',
+    contentHtml: '<p>Stored</p>',
+    contentText: 'Stored text',
+    summary: 'Stored summary',
+    sanitizerVersion: 1,
+  });
+  responses.set(feed.feedUrl, {
+    statusCode: 200,
+    body:
+      '<?xml version="1.0"?><rss version="2.0"><channel><title>x</title>' +
+      '<item><title>t</title><guid>g1</guid>' +
+      '<enclosure url="https://cdn.example/ep.mp3" type="audio/mpeg"/></item>' +
+      '</channel></rss>',
+  });
+
+  await fetchAndStoreFeed(feed);
+
+  const row = (await db.select().from(articles).where(eq(articles.id, stored.id)))[0]!;
+  expect(row.enclosureUrl).toBe('https://cdn.example/ep.mp3');
+  expect(row.enclosureType).toBe('audio/mpeg');
+  expect(row.contentHtml).toBe('<p>Stored</p>');
+  expect(row.contentText).toBe('Stored text');
+  expect(row.summary).toBe('Stored summary');
+  expect(row.sanitizerVersion).toBe(1);
+  expect(row.sanitizedAt).toBeNull();
 });
 
 // #51: a fixed post URL (the entry id) is the same post, not a second one.
