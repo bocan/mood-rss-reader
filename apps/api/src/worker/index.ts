@@ -1,5 +1,6 @@
 import { client } from '../db/index.js';
 import { env } from '../env.js';
+import { deleteExpiredSessions } from '../lib/session.js';
 import { reapOrphanFeeds } from './orphans.js';
 import { pollDueFeeds, renewDueWebSubLeases } from './poll.js';
 import { pruneOldArticles, pruneScheduler } from './prune.js';
@@ -33,6 +34,10 @@ async function tick(): Promise<void> {
     const reaped = await reapOrphanFeeds();
     if (reaped > 0) {
       console.log(`[worker] reaped ${reaped} orphan feed(s)`);
+    }
+    const expired = await deleteExpiredSessions();
+    if (expired > 0) {
+      console.log(`[worker] deleted ${expired} expired session(s)`);
     }
   } catch (err) {
     console.error('[worker] tick failed', err);

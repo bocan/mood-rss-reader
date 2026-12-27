@@ -12,7 +12,7 @@ import {
   subscriptions,
   users,
 } from '../src/db/schema.js';
-import { SESSION_COOKIE } from '../src/lib/session.js';
+import { hashSessionToken, SESSION_COOKIE } from '../src/lib/session.js';
 
 type UserInsert = typeof users.$inferInsert;
 type FeedInsert = typeof feeds.$inferInsert;
@@ -128,6 +128,6 @@ export async function seedProfile(userId: string, overrides: Partial<ProfileInse
 export async function loginAs(user: { id: string }): Promise<string> {
   const token = randomBytes(24).toString('base64url');
   const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
-  await db.insert(sessions).values({ id: token, userId: user.id, expiresAt });
+  await db.insert(sessions).values({ id: hashSessionToken(token), userId: user.id, expiresAt });
   return `${SESSION_COOKIE}=${token}`;
 }

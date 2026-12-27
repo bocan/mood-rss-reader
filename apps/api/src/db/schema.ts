@@ -65,7 +65,7 @@ export const users = pgTable(
 export const sessions = pgTable(
   'sessions',
   {
-    // Opaque random token, generated in the app layer.
+    // SHA-256 hash of the opaque random cookie token; never the token itself.
     id: text().primaryKey(),
     userId: uuid()
       .notNull()
@@ -73,7 +73,10 @@ export const sessions = pgTable(
     expiresAt: timestamp({ withTimezone: true }).notNull(),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index('sessions_user_id_idx').on(t.userId)],
+  (t) => [
+    index('sessions_user_id_idx').on(t.userId),
+    index('sessions_expires_at_idx').on(t.expiresAt),
+  ],
 );
 
 // Server-persisted preferences (SPEC-011). One row per user, created lazily on
