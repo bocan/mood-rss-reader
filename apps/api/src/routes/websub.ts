@@ -129,6 +129,14 @@ export async function websubRoutes(app: FastifyInstance): Promise<void> {
       const feed = callbackFeeds.get(request);
       // 410 tells the hub the subscription is gone for good (deleted feed).
       if (!feed) return reply.code(410).send();
+      if (
+        feed.websubState !== 'active' ||
+        !feed.websubHubUrl ||
+        !feed.websubTopicUrl ||
+        feed.websubSecret === null
+      ) {
+        return reply.code(410).send();
+      }
 
       const body = request.body;
       const raw = Buffer.isBuffer(body) ? body : Buffer.from(String(body ?? ''), 'utf8');

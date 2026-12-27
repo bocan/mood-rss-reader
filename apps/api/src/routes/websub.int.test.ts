@@ -186,6 +186,26 @@ describe('content distribution (POST)', () => {
     expect(await db.select().from(articles).where(eq(articles.feedId, feed.id))).toHaveLength(0);
   });
 
+  test('a signed push is rejected unless the feed is active with a current hub and topic', async () => {
+    const cases: Record<string, unknown>[] = [
+      { websubState: 'inactive' },
+      { websubState: 'pending' },
+      { websubState: 'denied' },
+      { websubHubUrl: null },
+      { websubTopicUrl: null },
+    ];
+    for (const overrides of cases) {
+      await resetDb();
+      const feed = await seedWebsubFeed({ websubState: 'active', ...overrides });
+      const res = await push(PUSH_XML, { 'x-hub-signature': signed(PUSH_XML) });
+      expect(res.statusCode, JSON.stringify(overrides)).toBe(410);
+      expect(
+        await db.select().from(articles).where(eq(articles.feedId, feed.id)),
+        JSON.stringify(overrides),
+      ).toHaveLength(0);
+    }
+  });
+
   test('an unparseable signed body schedules an immediate poll', async () => {
     const feed = await seedWebsubFeed({
       websubState: 'active',

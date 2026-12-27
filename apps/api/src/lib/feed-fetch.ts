@@ -762,18 +762,21 @@ async function fetchAndStoreFeedOnce(feed: FeedRow): Promise<void> {
     }
 
     // WebSub bookkeeping (SPEC-021): persist the discovered hub/topic. Any
-    // change resets the state machine (which also un-sticks 'denied'); a feed
-    // that stops advertising a hub gets a best-effort unsubscribe. The worker
+    // change resets the state machine (which also un-sticks 'denied'), rotates
+    // the callback credentials so the old hub loses signing power, and sends a
+    // best-effort unsubscribe to the old hub with its old values. The worker
     // sends the subscribe request (see pollFeed), keeping interactive
     // subscribes fast.
     const websubChanges: Partial<typeof feeds.$inferInsert> = {};
     const topicUrl = result.hubUrl ? result.topicUrl : null;
     if (result.hubUrl !== feed.websubHubUrl || topicUrl !== feed.websubTopicUrl) {
-      if (!result.hubUrl && feed.websubHubUrl) void unsubscribeFromHub(feed);
+      if (feed.websubHubUrl) void unsubscribeFromHub(feed);
       websubChanges.websubHubUrl = result.hubUrl;
       websubChanges.websubTopicUrl = topicUrl;
       websubChanges.websubState = 'inactive';
       websubChanges.websubLeaseExpiresAt = null;
+      websubChanges.websubSecret = null;
+      websubChanges.websubCallbackToken = null;
     }
 
     // Before the row update: that saves the ETag, and after it an unchanged feed
