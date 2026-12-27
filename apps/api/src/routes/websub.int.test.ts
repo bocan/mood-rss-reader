@@ -84,6 +84,22 @@ describe('subscription verification (GET)', () => {
     expect(lease).toBeLessThan(605_000 * 1000);
   });
 
+  test('rejects out-of-range lease values with 400', async () => {
+    const feed = await seedWebsubFeed();
+    for (const lease of ['604801', '999999999999999999999999', '0', '-1', 'not-a-number']) {
+      const res = await verify({
+        'hub.mode': 'subscribe',
+        'hub.topic': TOPIC,
+        'hub.challenge': 'ch4113ng3',
+        'hub.lease_seconds': lease,
+      });
+      expect(res.statusCode).toBe(400);
+    }
+    const row = await feedRow(feed.id);
+    expect(row.websubState).toBe('pending');
+    expect(row.websubLeaseExpiresAt).toBeNull();
+  });
+
   test('rejects a topic mismatch and unknown tokens with 404', async () => {
     const feed = await seedWebsubFeed();
     const bad = await verify({

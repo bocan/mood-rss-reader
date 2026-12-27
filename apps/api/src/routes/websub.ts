@@ -9,7 +9,7 @@ import {
   storeNewArticles,
   type FeedRow,
 } from '../lib/feed-fetch.js';
-import { verifySignature } from '../lib/websub.js';
+import { LEASE_SECONDS_REQUESTED, verifySignature } from '../lib/websub.js';
 
 /**
  * WebSub callback endpoints (SPEC-021). Unauthenticated by necessity (hubs
@@ -22,7 +22,7 @@ const verifyQuerySchema = z.object({
   'hub.mode': z.enum(['subscribe', 'unsubscribe', 'denied']),
   'hub.topic': z.string().optional(),
   'hub.challenge': z.string().optional(),
-  'hub.lease_seconds': z.coerce.number().int().positive().optional(),
+  'hub.lease_seconds': z.coerce.number().int().positive().max(LEASE_SECONDS_REQUESTED).optional(),
 });
 
 export const WEBSUB_BODY_LIMIT_BYTES = 5 * 1024 * 1024;
