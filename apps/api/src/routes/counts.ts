@@ -1,9 +1,37 @@
 import type { UnreadCounts } from '@rss/shared';
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
-import { db } from '../db/index.js';
+import { db, type Database } from '../db/index.js';
 import { folders, subscriptions } from '../db/schema.js';
 import { getUnreadCountsByFeed } from '../lib/unread-counts.js';
+
+type CountsReader = Pick<Database, 'select' | 'execute'>;
+
+/** Read the unread counts, subscriptions, and folders from one reader. */
+export async function loadCountsSnapshot(reader: CountsReader, userId: string) {
+  const feedCounts = await getUnreadCountsByFeed(userId, reader);
+
+  const subs = await reader
+    .select({
+      feedId: subscriptions.feedId,
+      folderId: subscriptions.folderId,
+      hideFromAll: subscriptions.hideFromAll,
+    })
+    .from(subscriptions)
+    .where(eq(subscriptions.userId, userId));
+
+  // A folder's badge covers its child folders too (#25); one level deep.
+  const parentOf = new Map(
+    (
+      await reader
+        .select({ id: folders.id, parentId: folders.parentId })
+        .from(folders)
+        .where(eq(folders.userId, userId))
+    ).map((f) => [f.id, f.parentId]),
+  );
+
+  return { feedCounts, subs, parentOf };
+}
 
 export async function countsRoutes(app: FastifyInstance): Promise<void> {
   const auth = { preHandler: app.requireAuth };
@@ -15,27 +43,14 @@ export async function countsRoutes(app: FastifyInstance): Promise<void> {
     const userId = request.user!.id;
     // Taken before the query runs: anything fetched later is not counted.
     const asOf = new Date().toISOString();
-    const feedCounts = await getUnreadCountsByFeed(userId);
-
-    const subs = await db
-      .select({
-        feedId: subscriptions.feedId,
-        folderId: subscriptions.folderId,
-        hideFromAll: subscriptions.hideFromAll,
-      })
-      .from(subscriptions)
-      .where(eq(subscriptions.userId, userId));
+    // One repeatable-read snapshot keeps the counts and subscriptions from
+    // describing different moments if a subscription moves or is deleted.
+    const { feedCounts, subs, parentOf } = await db.transaction(
+      (tx) => loadCountsSnapshot(tx, userId),
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
+    );
     const folderByFeed = new Map(subs.map((s) => [s.feedId, s.folderId]));
     const hiddenFromAll = new Set(subs.filter((s) => s.hideFromAll).map((s) => s.feedId));
-    // A folder's badge covers its child folders too (#25); one level deep.
-    const parentOf = new Map(
-      (
-        await db
-          .select({ id: folders.id, parentId: folders.parentId })
-          .from(folders)
-          .where(eq(folders.userId, userId))
-      ).map((f) => [f.id, f.parentId]),
-    );
 
     // `total` backs the All-items badge, so it excludes hidden feeds (SPEC-018)
     // and firehose-tier feeds (SPEC-022); firehose feeds are excluded from

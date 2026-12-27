@@ -1,6 +1,6 @@
 import { FIREHOSE_EXPIRY_DAYS } from '@rss/shared';
 import { sql, type SQL } from 'drizzle-orm';
-import { db } from '../db/index.js';
+import { db, type Database } from '../db/index.js';
 
 // FIREHOSE_EXPIRY_DAYS (SPEC-022) is purely a query-time predicate: no state
 // rows are ever written, so the window is retroactive and reversible by
@@ -27,8 +27,9 @@ export function pastFirehoseExpiry(sortTs: SQL): SQL {
  */
 export async function getUnreadCountsByFeed(
   userId: string,
+  reader: Pick<Database, 'execute'> = db,
 ): Promise<{ feedId: string; attention: string; unreadCount: number }[]> {
-  const rows = (await db.execute(sql`
+  const rows = (await reader.execute(sql`
     select s.feed_id as "feedId",
            s.attention,
            count(a.id) filter (
