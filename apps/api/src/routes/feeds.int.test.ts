@@ -204,6 +204,25 @@ test('homepage with multiple feeds returns 409 with candidates and writes nothin
   expect(list.json().items).toHaveLength(0); // nothing subscribed
 });
 
+test('a new feed whose first fetch fails is dropped and not subscribed', async () => {
+  const feedUrl = 'https://broken.example/rss.xml';
+  responses.set(feedUrl, {
+    headers: { 'content-type': 'application/rss+xml' },
+    body: '<not-a-feed>',
+  });
+
+  const res = await app.inject({
+    method: 'POST',
+    url: '/api/feeds',
+    headers: { cookie },
+    payload: { url: feedUrl },
+  });
+  expect(res.statusCode).toBe(422);
+  expect(res.json().error).toBe('invalid_feed');
+  expect(await db.select().from(feeds).where(eq(feeds.feedUrl, feedUrl))).toHaveLength(0);
+  expect(await db.select().from(subscriptions)).toHaveLength(0);
+});
+
 test('homepage with no discoverable feed returns 422', async () => {
   const home = 'https://empty.example/';
   responses.set(home, {
