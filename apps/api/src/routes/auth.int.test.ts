@@ -78,6 +78,36 @@ test('duplicate email or username returns 409', async () => {
   expect(dup.statusCode).toBe(409);
 });
 
+test('registration trims and lowercases email and username and rejects case variants', async () => {
+  const first = await register({
+    email: '  A@Example.COM ',
+    username: '  Alice ',
+    displayName: 'Alice',
+  });
+  expect(first.statusCode).toBe(201);
+  expect(first.json()).toMatchObject({ email: 'a@example.com', username: 'alice' });
+
+  const dupEmail = await register({
+    email: 'A@EXAMPLE.COM',
+    username: 'bob',
+    displayName: 'Bob',
+  });
+  expect(dupEmail.statusCode).toBe(409);
+
+  const dupUsername = await register({
+    email: 'bob@example.com',
+    username: 'ALICE',
+    displayName: 'Bob',
+  });
+  expect(dupUsername.statusCode).toBe(409);
+});
+
+test('case variants are rejected by the lower-case database indexes', async () => {
+  await register();
+  await expect(seedUser({ email: 'A@EXAMPLE.COM' })).rejects.toThrow();
+  await expect(seedUser({ username: 'ALICE' })).rejects.toThrow();
+});
+
 test('closed mode rejects existing and new accounts identically', async () => {
   await register();
   await setMode('closed');
@@ -102,7 +132,7 @@ test('invite mode without a valid invite rejects existing and new accounts ident
 
 test('login by email and by username, then /auth/me reflects the session', async () => {
   await register();
-  for (const identifier of ['a@example.com', 'alice']) {
+  for (const identifier of ['a@example.com', 'alice', '  A@Example.COM ', ' ALICE ']) {
     const res = await app.inject({
       method: 'POST',
       url: '/api/auth/login',
@@ -334,6 +364,14 @@ test('PATCH /auth/me rejects an email another user already holds (409)', async (
   await register({ email: 'taken@example.com', username: 'bob' });
   const { cookie } = await registerAlice();
   expect((await patchMe(cookie, { email: 'taken@example.com' })).statusCode).toBe(409);
+  expect((await patchMe(cookie, { email: ' TAKEN@Example.COM ' })).statusCode).toBe(409);
+});
+
+test('PATCH /auth/me trims and lowercases the new email', async () => {
+  const { cookie } = await registerAlice();
+  const res = await patchMe(cookie, { email: '  Alice.B@Example.COM ' });
+  expect(res.statusCode).toBe(200);
+  expect(res.json().email).toBe('alice.b@example.com');
 });
 
 test('PATCH /auth/me re-saving your own email succeeds', async () => {
