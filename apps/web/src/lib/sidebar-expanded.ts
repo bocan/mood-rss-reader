@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { SIDEBAR_EXPANDED_STORAGE_KEY } from './storage-keys';
 
 /**
  * Which sidebar folders are expanded. Shared across the tree (which toggles it)
@@ -6,7 +7,7 @@ import { useSyncExternalStore } from 'react';
  * is on screen. Backed by localStorage; a module-level store keeps every consumer
  * in sync on toggle without prop-drilling.
  */
-const STORAGE_KEY = 'reader:sidebar-expanded';
+const STORAGE_KEY = SIDEBAR_EXPANDED_STORAGE_KEY;
 
 function load(): Set<string> {
   try {

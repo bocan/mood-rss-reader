@@ -1,10 +1,11 @@
 import { DEFAULT_SETTINGS, settingsSchema, type Settings } from '@rss/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './api';
+import { SETTINGS_STORAGE_KEY } from './storage-keys';
 
 // Full settings mirrored to localStorage so the first render already has the
 // user's values (no flash of defaults), reconciled against the server on mount.
-const CACHE_KEY = 'rss-settings';
+const CACHE_KEY = SETTINGS_STORAGE_KEY;
 
 function readCache(): Settings | undefined {
   try {

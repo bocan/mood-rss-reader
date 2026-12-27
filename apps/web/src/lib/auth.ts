@@ -7,11 +7,8 @@ import type {
   UpdateAccountInput,
 } from '@rss/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { del } from 'idb-keyval';
 import { api, ApiRequestError } from './api';
-import { CACHE_KEY } from './persister';
-
-const SESSION_KEY = ['auth', 'me'] as const;
+import { clearClientCaches, expireSession, SESSION_KEY } from './client-cache';
 
 /** The instance's registration mode; drives what the register page offers. */
 export function useRegistrationMode() {
@@ -25,13 +22,17 @@ export function useRegistrationMode() {
 
 /** Current signed-in user, or null when anonymous. */
 export function useSession() {
+  const qc = useQueryClient();
   return useQuery<PublicUser | null>({
     queryKey: SESSION_KEY,
     queryFn: async () => {
       try {
         return await api<PublicUser>('/auth/me');
       } catch (err) {
-        if (err instanceof ApiRequestError && err.status === 401) return null;
+        if (err instanceof ApiRequestError && err.status === 401) {
+          await expireSession(qc);
+          return null;
+        }
         throw err;
       }
     },
@@ -45,7 +46,10 @@ export function useLogin() {
     meta: { inlineError: true },
     mutationFn: (input: LoginInput) =>
       api<PublicUser>('/auth/login', { method: 'POST', body: input }),
-    onSuccess: (user) => qc.setQueryData(SESSION_KEY, user),
+    onSuccess: async (user) => {
+      await clearClientCaches(qc);
+      qc.setQueryData(SESSION_KEY, user);
+    },
   });
 }
 
@@ -55,7 +59,10 @@ export function useRegister() {
     meta: { inlineError: true },
     mutationFn: (input: RegisterInput) =>
       api<PublicUser>('/auth/register', { method: 'POST', body: input }),
-    onSuccess: (user) => qc.setQueryData(SESSION_KEY, user),
+    onSuccess: async (user) => {
+      await clearClientCaches(qc);
+      qc.setQueryData(SESSION_KEY, user);
+    },
   });
 }
 
@@ -86,12 +93,8 @@ export function useLogout() {
     mutationFn: () => api<void>('/auth/logout', { method: 'POST' }),
     onSuccess: async () => {
       // Purge every trace of the signed-out user so nothing leaks to the next
-      // account on a shared device: in-memory cache, the persisted IndexedDB
-      // copy, and the service worker's API response cache (SPEC-013).
-      qc.clear();
-      await del(CACHE_KEY).catch(() => {});
-      if ('caches' in window) await caches.delete('api-cache').catch(() => {});
-      qc.setQueryData(SESSION_KEY, null);
+      // account on a shared device (SPEC-013).
+      await expireSession(qc);
     },
   });
 }

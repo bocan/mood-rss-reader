@@ -7,10 +7,11 @@ import {
 } from '@rss/shared';
 import { useCallback, useEffect } from 'react';
 import { useSettings } from './settings';
+import { SETTINGS_STORAGE_KEY, THEME_STORAGE_KEY } from './storage-keys';
 
 // Theme-only key for the synchronous pre-mount paint (initTheme). Holds a theme
-// setting: a named theme id or 'auto'. The full settings live under 'rss-settings'.
-const STORAGE_KEY = 'rss-theme';
+// setting: a named theme id or 'auto'. The full settings live under SETTINGS_STORAGE_KEY.
+const STORAGE_KEY = THEME_STORAGE_KEY;
 
 function systemPrefersDark(): boolean {
   return window.matchMedia('(prefers-color-scheme: dark)').matches;
@@ -54,7 +55,7 @@ export function applyDensity(density: Density): void {
 /** Read the density out of the localStorage settings mirror for a no-flash init. */
 function readStoredDensity(): Density {
   try {
-    const raw = window.localStorage.getItem('rss-settings');
+    const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
     const value = raw ? (JSON.parse(raw) as { density?: string }).density : undefined;
     if (value && (DENSITIES as readonly string[]).includes(value)) return value as Density;
   } catch {

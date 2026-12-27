@@ -3,7 +3,7 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
-import { shouldCacheOfflineApiRequest } from './src/lib/offline-cache';
+import { OFFLINE_API_CACHE, shouldCacheOfflineApiRequest } from './src/lib/offline-cache';
 import { SERVER_PATHS } from './src/lib/server-paths';
 
 // https://vite.dev/config/
@@ -63,7 +63,7 @@ export default defineConfig({
             urlPattern: shouldCacheOfflineApiRequest,
             handler: 'NetworkFirst',
             options: {
-              cacheName: 'api-cache',
+              cacheName: OFFLINE_API_CACHE,
               expiration: { maxEntries: 200, maxAgeSeconds: 7 * 24 * 60 * 60 },
               cacheableResponse: { statuses: [0, 200] },
             },

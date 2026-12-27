@@ -1,3 +1,6 @@
+/** Workbox cache that holds the offline-reading API responses. */
+export const OFFLINE_API_CACHE = 'api-cache';
+
 interface OfflineCacheMatch {
   url: URL;
   request: { method: string };

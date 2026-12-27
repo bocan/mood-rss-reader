@@ -95,6 +95,7 @@ import { useProfile } from '@/lib/profile';
 import { useExpandedFolders } from '@/lib/sidebar-expanded';
 import { useSettings } from '@/lib/settings';
 import { SORT_LABELS } from '@/lib/sort-order';
+import { FEED_SORT_STORAGE_KEY } from '@/lib/storage-keys';
 import { useUnreadOnly } from '@/lib/unread-only';
 import type { ShortcutContextName } from '@/lib/shortcuts/registry';
 import { cn } from '@/lib/utils';
@@ -137,7 +138,7 @@ export function ReaderPage() {
   // Sidebar ordering: by name, by unread, or manual (#27). Persisted locally.
   const [feedSort, setFeedSort] = useState<FeedSort>(() => {
     try {
-      const saved = window.localStorage.getItem('reader:feed-sort');
+      const saved = window.localStorage.getItem(FEED_SORT_STORAGE_KEY);
       return isFeedSort(saved) ? saved : 'name';
     } catch {
       return 'name';
@@ -145,7 +146,7 @@ export function ReaderPage() {
   });
   useEffect(() => {
     try {
-      window.localStorage.setItem('reader:feed-sort', feedSort);
+      window.localStorage.setItem(FEED_SORT_STORAGE_KEY, feedSort);
     } catch {
       // display preference only
     }
