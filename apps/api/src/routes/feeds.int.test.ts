@@ -72,6 +72,7 @@ afterAll(async () => {
 });
 const defaultMaxFeeds = env.MAX_FEEDS_PER_USER;
 const defaultMaxSubscriptions = env.MAX_SUBSCRIPTIONS_PER_USER;
+const defaultMaxCreatedFeeds = env.MAX_CREATED_FEEDS_PER_USER;
 
 beforeEach(async () => {
   await resetDb();
@@ -82,6 +83,7 @@ beforeEach(async () => {
 afterEach(() => {
   env.MAX_FEEDS_PER_USER = defaultMaxFeeds;
   env.MAX_SUBSCRIPTIONS_PER_USER = defaultMaxSubscriptions;
+  env.MAX_CREATED_FEEDS_PER_USER = defaultMaxCreatedFeeds;
 });
 
 test('subscribe to a direct feed populates metadata and stores articles', async () => {
@@ -458,6 +460,33 @@ test('unsubscribing gives a feed quota slot back', async () => {
     headers: { cookie },
   });
   expect((await addFeed(2)).statusCode).toBe(201);
+});
+
+test('caps total created feed rows per user even after unsubscribing', async () => {
+  env.MAX_FEEDS_PER_USER = 1;
+  env.MAX_CREATED_FEEDS_PER_USER = 2;
+  const first = await addFeed(1);
+  expect(first.statusCode).toBe(201);
+  await app.inject({
+    method: 'DELETE',
+    url: `/api/feeds/${first.json().subscription.id}`,
+    headers: { cookie },
+  });
+
+  const second = await addFeed(2);
+  expect(second.statusCode).toBe(201);
+  await app.inject({
+    method: 'DELETE',
+    url: `/api/feeds/${second.json().subscription.id}`,
+    headers: { cookie },
+  });
+
+  const third = await addFeed(3);
+  expect(third.statusCode).toBe(400);
+  expect(third.json()).toMatchObject({
+    error: 'too_many_feeds',
+    message: expect.stringContaining('in total'),
+  });
 });
 
 test.each([

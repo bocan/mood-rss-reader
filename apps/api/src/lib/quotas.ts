@@ -95,6 +95,23 @@ export async function subscriptionQuotaError(userId: string): Promise<QuotaError
   return quotaError(TOO_MANY_SUBSCRIPTIONS);
 }
 
+async function countStoredUserFeeds(
+  reader: Reader,
+  userId: string,
+  leavingFeedId?: string,
+): Promise<number> {
+  const [row] = await reader
+    .select({ value: count() })
+    .from(feeds)
+    .where(
+      and(
+        eq(feeds.createdByUserId, userId),
+        leavingFeedId ? ne(feeds.id, leavingFeedId) : undefined,
+      ),
+    );
+  return row?.value ?? 0;
+}
+
 /**
  * Null when the user may add another new feed, else the route error. An early
  * check, like subscriptionQuotaError. For `leavingFeedId`, see
@@ -105,7 +122,16 @@ export async function feedQuotaError(
   leavingFeedId?: string,
 ): Promise<QuotaError | null> {
   const created = await countUserCreatedFeeds(db, userId, leavingFeedId);
-  return created < env.MAX_FEEDS_PER_USER ? null : quotaError(TOO_MANY_FEEDS);
+  if (created >= env.MAX_FEEDS_PER_USER) return quotaError(TOO_MANY_FEEDS);
+  const stored = await countStoredUserFeeds(db, userId, leavingFeedId);
+  if (stored >= env.MAX_CREATED_FEEDS_PER_USER) {
+    return {
+      error: TOO_MANY_FEEDS,
+      message: `You can add up to ${env.MAX_CREATED_FEEDS_PER_USER} feeds in total`,
+      statusCode: 400,
+    };
+  }
+  return null;
 }
 
 /**

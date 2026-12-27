@@ -1,10 +1,11 @@
-import { and, eq, isNull, lt, lte, or, sql } from 'drizzle-orm';
+import { and, eq, exists, gt, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import { db } from '../db/index.js';
-import { feeds } from '../db/schema.js';
+import { feeds, subscriptions } from '../db/schema.js';
 import { env } from '../env.js';
 import { getAppSettings } from '../lib/app-settings.js';
 import { fetchAndStoreFeed, type FeedRow } from '../lib/feed-fetch.js';
 import { RENEW_WINDOW_SEC, subscribeToHub, WEBSUB_ACTIVE_POLL_FLOOR_SEC } from '../lib/websub.js';
+import { ORPHAN_FEED_RESTORE_WINDOW_MS } from './orphans.js';
 
 /**
  * Feeds whose lastFetchedAt is null or older than their effective interval:
@@ -19,17 +20,34 @@ export async function findDueFeeds(): Promise<FeedRow[]> {
     .select()
     .from(feeds)
     .where(
-      or(
-        isNull(feeds.lastFetchedAt),
-        // An early retry after a transient failure (#29).
-        lte(feeds.retryAt, sql`now()`),
-        lte(
-          feeds.lastFetchedAt,
-          sql`now() - make_interval(secs => greatest(
-            coalesce(${feeds.fetchIntervalSec}, ${defaultPollIntervalSec}),
-            case when ${feeds.websubState} = 'active'
-                  and ${feeds.websubLeaseExpiresAt} > now()
-                 then ${WEBSUB_ACTIVE_POLL_FLOOR_SEC} else 0 end))`,
+      and(
+        or(
+          isNull(feeds.lastFetchedAt),
+          // An early retry after a transient failure (#29).
+          lte(feeds.retryAt, sql`now()`),
+          lte(
+            feeds.lastFetchedAt,
+            sql`now() - make_interval(secs => greatest(
+              coalesce(${feeds.fetchIntervalSec}, ${defaultPollIntervalSec}),
+              case when ${feeds.websubState} = 'active'
+                    and ${feeds.websubLeaseExpiresAt} > now()
+                   then ${WEBSUB_ACTIVE_POLL_FLOOR_SEC} else 0 end))`,
+          ),
+        ),
+        // Keep polling during the restore window; stop orphan feeds after it,
+        // unless a subscription was created again.
+        or(
+          isNull(feeds.orphanedAt),
+          gt(
+            feeds.orphanedAt,
+            sql`now() - make_interval(secs => ${ORPHAN_FEED_RESTORE_WINDOW_MS / 1000})`,
+          ),
+          exists(
+            db
+              .select({ one: sql`1` })
+              .from(subscriptions)
+              .where(eq(subscriptions.feedId, feeds.id)),
+          ),
         ),
       ),
     )

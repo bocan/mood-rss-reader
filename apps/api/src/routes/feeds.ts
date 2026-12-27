@@ -299,6 +299,9 @@ export async function feedRoutes(app: FastifyInstance): Promise<void> {
             })
             .onConflictDoNothing({ target: [subscriptions.userId, subscriptions.feedId] })
             .returning();
+          if (row) {
+            await tx.update(feeds).set({ orphanedAt: null }).where(eq(feeds.id, feedId));
+          }
           return row ?? null;
         });
       } catch (err) {
@@ -457,6 +460,15 @@ export async function feedRoutes(app: FastifyInstance): Promise<void> {
             .update(subscriptions)
             .set({ feedId: target!.id })
             .where(eq(subscriptions.id, id));
+          await tx.update(feeds).set({ orphanedAt: null }).where(eq(feeds.id, target!.id));
+          const [remaining] = await tx
+            .select({ id: subscriptions.id })
+            .from(subscriptions)
+            .where(eq(subscriptions.feedId, oldFeedId))
+            .limit(1);
+          if (!remaining) {
+            await tx.update(feeds).set({ orphanedAt: new Date() }).where(eq(feeds.id, oldFeedId));
+          }
           // Keep the caller's scoped rules and saved searches attached to the
           // feed they still follow, not to the old feed row.
           await tx
@@ -484,9 +496,22 @@ export async function feedRoutes(app: FastifyInstance): Promise<void> {
   // Unsubscribe (removes only this user's subscription, not the shared feed).
   app.delete('/feeds/:id', auth, async (request, reply) => {
     const { id } = request.params as { id: string };
-    await db
-      .delete(subscriptions)
-      .where(and(eq(subscriptions.id, id), eq(subscriptions.userId, request.user!.id)));
+    const userId = request.user!.id;
+    await db.transaction(async (tx) => {
+      const [deleted] = await tx
+        .delete(subscriptions)
+        .where(and(eq(subscriptions.id, id), eq(subscriptions.userId, userId)))
+        .returning({ feedId: subscriptions.feedId });
+      if (!deleted) return;
+      const [remaining] = await tx
+        .select({ id: subscriptions.id })
+        .from(subscriptions)
+        .where(eq(subscriptions.feedId, deleted.feedId))
+        .limit(1);
+      if (!remaining) {
+        await tx.update(feeds).set({ orphanedAt: new Date() }).where(eq(feeds.id, deleted.feedId));
+      }
+    });
     return reply.code(204).send();
   });
 
@@ -533,6 +558,7 @@ export async function feedRoutes(app: FastifyInstance): Promise<void> {
         .onConflictDoNothing({ target: [subscriptions.userId, subscriptions.feedId] })
         .returning({ id: subscriptions.id });
       if (!row) return null;
+      await tx.update(feeds).set({ orphanedAt: null }).where(eq(feeds.id, input.feedId));
       await placeSubscription(tx, userId, row.id, folderId, input.position);
       return row.id;
     });
