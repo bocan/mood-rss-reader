@@ -110,6 +110,15 @@ test('PATCH with no fields is a 400', async () => {
   expect((await call('PATCH', `/api/admin/users/${target.id}`, cookie, {})).statusCode).toBe(400);
 });
 
+test('malformed admin user and invite ids return 404, not 500', async () => {
+  const cookie = await loginAs(await seedAdmin());
+  expect(
+    (await call('PATCH', '/api/admin/users/not-a-uuid', cookie, { role: 'user' })).statusCode,
+  ).toBe(404);
+  expect((await call('DELETE', '/api/admin/users/not-a-uuid', cookie)).statusCode).toBe(404);
+  expect((await call('DELETE', '/api/admin/invites/not-a-uuid', cookie)).statusCode).toBe(404);
+});
+
 test('PATCH a missing user is a 404', async () => {
   const cookie = await loginAs(await seedAdmin());
   const res = await call('PATCH', '/api/admin/users/00000000-0000-0000-0000-000000000000', cookie, {

@@ -15,6 +15,7 @@ import { invites, sessions, users } from '../db/schema.js';
 import { env, isProd } from '../env.js';
 import { inviteRedeemable, lockUserRoles } from '../lib/admin.js';
 import { getAppSettings, type SettingsReader } from '../lib/app-settings.js';
+import { isUniqueViolation } from '../lib/db-errors.js';
 import {
   clearAccountFailures,
   clearLoginFailures,
@@ -314,17 +315,34 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       }
     }
 
-    const [updated] = await db
-      .update(users)
-      .set({
-        ...(input.displayName !== undefined ? { displayName: input.displayName } : {}),
-        ...(input.email !== undefined ? { email: input.email } : {}),
-        updatedAt: new Date(),
-      })
-      .where(eq(users.id, userId))
-      .returning();
-
-    return toPublicUser(updated!);
+    try {
+      const [updated] = await db
+        .update(users)
+        .set({
+          ...(input.displayName !== undefined ? { displayName: input.displayName } : {}),
+          ...(input.email !== undefined ? { email: input.email } : {}),
+          updatedAt: new Date(),
+        })
+        .where(eq(users.id, userId))
+        .returning();
+      if (!updated) {
+        return reply.code(404).send({
+          error: 'NotFound',
+          message: 'User not found',
+          statusCode: 404,
+        });
+      }
+      return toPublicUser(updated);
+    } catch (err) {
+      if (isUniqueViolation(err)) {
+        return reply.code(409).send({
+          error: 'Conflict',
+          message: 'Email already in use',
+          statusCode: 409,
+        });
+      }
+      throw err;
+    }
   });
 
   // Change the caller's password after confirming the current one. Every

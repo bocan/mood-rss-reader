@@ -17,6 +17,14 @@ import { getAppSettings } from '../lib/app-settings.js';
 class NotFoundError extends Error {}
 class LastAdminError extends Error {}
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const userNotFound = { error: 'Not Found', message: 'User not found', statusCode: 404 } as const;
+const inviteNotFound = {
+  error: 'Not Found',
+  message: 'No revocable invite with that id',
+  statusCode: 404,
+} as const;
+
 function toAdminUser(row: typeof users.$inferSelect): AdminUser {
   return {
     id: row.id,
@@ -67,6 +75,7 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
   app.patch<{ Params: { id: string } }>('/admin/users/:id', admin, async (request, reply) => {
     const input = updateUserSchema.parse(request.body);
     const { id } = request.params;
+    if (!UUID_RE.test(id)) return reply.code(404).send(userNotFound);
 
     try {
       const updated = await db.transaction(async (tx) => {
@@ -109,6 +118,7 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
 
   app.delete<{ Params: { id: string } }>('/admin/users/:id', admin, async (request, reply) => {
     const { id } = request.params;
+    if (!UUID_RE.test(id)) return reply.code(404).send(userNotFound);
     try {
       await db.transaction(async (tx) => {
         await lockUserRoles(tx);
@@ -176,18 +186,13 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
 
   app.delete<{ Params: { id: string } }>('/admin/invites/:id', admin, async (request, reply) => {
     const { id } = request.params;
+    if (!UUID_RE.test(id)) return reply.code(404).send(inviteNotFound);
     // Only unredeemed invites can be revoked; a redeemed one has done its job.
     const deleted = await db
       .delete(invites)
       .where(and(eq(invites.id, id), isNull(invites.redeemedAt)))
       .returning({ id: invites.id });
-    if (deleted.length === 0) {
-      return reply.code(404).send({
-        error: 'Not Found',
-        message: 'No revocable invite with that id',
-        statusCode: 404,
-      });
-    }
+    if (deleted.length === 0) return reply.code(404).send(inviteNotFound);
     return reply.code(204).send();
   });
 
@@ -229,7 +234,7 @@ function settingsDto(s: Awaited<ReturnType<typeof getAppSettings>>): AppSettings
 
 function mapAdminError(err: unknown, reply: FastifyReply) {
   if (err instanceof NotFoundError) {
-    return reply.code(404).send({ error: 'Not Found', message: 'User not found', statusCode: 404 });
+    return reply.code(404).send(userNotFound);
   }
   if (err instanceof LastAdminError) {
     return reply
