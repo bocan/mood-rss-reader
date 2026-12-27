@@ -12,7 +12,7 @@ vi.mock('./http-dispatcher.js', async (importOriginal) => {
   return { ...actual, publicFetchHeaders };
 });
 
-const { subscribeToHub } = await import('./websub.js');
+const { subscribeToHub, unsubscribeFromHub } = await import('./websub.js');
 const { db } = await import('../db/index.js');
 const { feeds } = await import('../db/schema.js');
 const { env } = await import('../env.js');
@@ -87,6 +87,38 @@ test('rotates both credentials when only one is missing', async () => {
   expect(renewed.websubSecret).toMatch(/^[0-9a-f]{48}$/);
   expect(renewed.websubCallbackToken).toMatch(/^[0-9a-f]{32}$/);
   expect(renewed.websubCallbackToken).not.toBe(websub.websubCallbackToken);
+});
+
+test('refuses to subscribe or unsubscribe to an HTTP hub', async () => {
+  env.PUBLIC_URL = 'https://reader.example';
+  const subscribeFeed = await seedFeed({
+    ...websub,
+    feedUrl: 'https://one.example/feed.xml',
+    websubHubUrl: 'http://hub.example/',
+    websubSecret: null,
+    websubCallbackToken: null,
+    websubState: 'inactive',
+  });
+  const unsubscribeFeed = await seedFeed({
+    ...websub,
+    feedUrl: 'https://two.example/feed.xml',
+    websubHubUrl: 'http://hub.example/',
+    websubState: 'inactive',
+  });
+
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    await subscribeToHub(subscribeFeed);
+  } finally {
+    warn.mockRestore();
+  }
+  await unsubscribeFromHub(unsubscribeFeed);
+
+  expect(publicFetchHeaders).not.toHaveBeenCalled();
+  const subscribed = await reload(subscribeFeed.id);
+  expect(subscribed.websubState).toBe('inactive');
+  expect(subscribed.websubSecret).toBeNull();
+  expect(subscribed.websubCallbackToken).toBeNull();
 });
 
 test('keeps a denied feed denied and leaves feeds without WebSub alone', async () => {
