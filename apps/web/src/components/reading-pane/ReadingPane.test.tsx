@@ -131,7 +131,10 @@ test('the Web view shows the frame when the site allows it', async () => {
   mockEmbeddable(() => Promise.resolve({ embeddable: true, reason: null }));
   renderPane(WEB, null, WITH_URL);
   await act(async () => {});
-  expect(document.querySelector('iframe')).toHaveAttribute('src', WITH_URL.url);
+  const frame = document.querySelector('iframe');
+  expect(frame).toHaveAttribute('src', WITH_URL.url);
+  expect(frame).toHaveAttribute('sandbox', 'allow-scripts allow-popups');
+  expect(frame).toHaveAttribute('referrerpolicy', 'no-referrer');
   expect(screen.queryByTestId('web-view-blocked')).toBeNull();
   resetApi();
 });
