@@ -569,7 +569,9 @@ function WebView({
       <iframe
         src={article.url}
         title={article.title ?? 'Original page'}
-        sandbox="allow-scripts allow-same-origin allow-popups"
+        // Untrusted article HTML must keep an opaque origin, even if the URL
+        // redirects to this app, so it cannot reach the parent document.
+        sandbox="allow-scripts allow-popups"
         referrerPolicy="no-referrer"
         className="h-full w-full border-0"
       />
