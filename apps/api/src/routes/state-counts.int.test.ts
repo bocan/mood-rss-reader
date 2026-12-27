@@ -3,7 +3,8 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest';
 import { buildApp } from '../app.js';
 import { db } from '../db/index.js';
-import { articleStates } from '../db/schema.js';
+import { articleStates, subscriptions } from '../db/schema.js';
+import { loadCountsSnapshot } from './counts.js';
 import {
   loginAs,
   resetDb,
@@ -375,6 +376,32 @@ test('PATCH state toggles one half without touching the other, idempotently', as
 
   await patch({ read: true }); // idempotent, no throw
   expect((await patch({ read: false })).statusCode).toBe(204);
+});
+
+test('counts snapshot stays consistent across a concurrent subscription delete', async () => {
+  const user = await seedUser();
+  const feed = await seedFeed();
+  const sub = await seedSubscription(user.id, feed.id);
+  await seedArticle(feed.id, {});
+  await seedArticle(feed.id, {});
+
+  const { before, after } = await db.transaction(
+    async (tx) => {
+      const before = await loadCountsSnapshot(tx, user.id);
+      // A separate connection deletes the subscription after the snapshot.
+      await db.delete(subscriptions).where(eq(subscriptions.id, sub.id));
+      const after = await loadCountsSnapshot(tx, user.id);
+      return { before, after };
+    },
+    { isolationLevel: 'repeatable read', accessMode: 'read only' },
+  );
+
+  expect(before.subs).toHaveLength(1);
+  expect(before.feedCounts).toEqual([{ feedId: feed.id, attention: 'normal', unreadCount: 2 }]);
+  expect(after).toEqual(before);
+  expect(
+    await db.select().from(subscriptions).where(eq(subscriptions.userId, user.id)),
+  ).toHaveLength(0);
 });
 
 test('counts: /feeds and /counts agree and no-state-row counts as unread', async () => {
