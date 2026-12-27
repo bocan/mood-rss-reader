@@ -36,7 +36,7 @@ export function useUpdateRule() {
   return useMutation({
     meta: { errorMessage: 'Could not change the rule.' },
     mutationFn: ({ id, ...patch }: UpdateRuleInput & { id: string }) =>
-      api<FilterRuleDto>(`/rules/${id}`, { method: 'PATCH', body: patch }),
+      api<FilterRuleDto>(`/rules/${encodeURIComponent(id)}`, { method: 'PATCH', body: patch }),
     // A switch flips at once; a failure puts it back when the list reloads.
     onMutate: ({ id, ...patch }) => {
       qc.setQueryData<RulesData>(KEY, (d) =>
@@ -51,7 +51,7 @@ export function useDeleteRule() {
   const qc = useQueryClient();
   return useMutation({
     meta: { errorMessage: 'Could not delete the rule.' },
-    mutationFn: (id: string) => api<void>(`/rules/${id}`, { method: 'DELETE' }),
+    mutationFn: (id: string) => api<void>(`/rules/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     onMutate: (id) => {
       qc.setQueryData<RulesData>(KEY, (d) =>
         d ? { items: d.items.filter((r) => r.id !== id) } : d,
@@ -67,7 +67,8 @@ export function useApplyRule() {
   const qc = useQueryClient();
   return useMutation({
     meta: { errorMessage: 'Could not run the rule.' },
-    mutationFn: (id: string) => api<{ matched: number }>(`/rules/${id}/apply`, { method: 'POST' }),
+    mutationFn: (id: string) =>
+      api<{ matched: number }>(`/rules/${encodeURIComponent(id)}/apply`, { method: 'POST' }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['articles'] });
       qc.invalidateQueries({ queryKey: ['counts'] });

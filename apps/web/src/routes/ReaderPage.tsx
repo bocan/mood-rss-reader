@@ -73,6 +73,7 @@ import { useSession } from '@/lib/auth';
 import { useCommunityShares } from '@/lib/community';
 import { ATTENTION_LABELS } from '@/lib/attention';
 import { emptyReason, nextUnreadFeed } from '@/lib/empty-state';
+import { isUuid } from '@/lib/ids';
 import { unreadForScope } from '@/lib/scope-count';
 import {
   canSaveSearch,
@@ -291,10 +292,13 @@ export function ReaderPage() {
   const listUnreadOnly = unreadOnly || filters.unread === true;
 
   const [searchParams, setSearchParams] = useSearchParams();
-  const selectedId = searchParams.get('article');
+  const rawArticleId = searchParams.get('article');
+  // Only a real article UUID may drive fetches and the reader pane.
+  const selectedId = isUuid(rawArticleId) ? rawArticleId : null;
   // Stepping between articles (#23) replaces the history entry, so Back
   // still returns to the list instead of walking back through every article.
   const selectArticle = (id: string, { replace = false } = {}) => {
+    if (!isUuid(id)) return;
     const next = new URLSearchParams(searchParams);
     next.set('article', id);
     setSearchParams(next, { replace });

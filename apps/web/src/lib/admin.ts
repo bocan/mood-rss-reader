@@ -22,7 +22,7 @@ export function useUpdateUser() {
   return useMutation({
     meta: { errorMessage: 'Could not update the user.' },
     mutationFn: ({ id, ...patch }: { id: string } & UpdateUserInput) =>
-      api<AdminUser>(`/admin/users/${id}`, { method: 'PATCH', body: patch }),
+      api<AdminUser>(`/admin/users/${encodeURIComponent(id)}`, { method: 'PATCH', body: patch }),
     onSuccess: () => qc.invalidateQueries({ queryKey: USERS_KEY }),
   });
 }
@@ -31,7 +31,8 @@ export function useDeleteUser() {
   const qc = useQueryClient();
   return useMutation({
     meta: { errorMessage: 'Could not delete the user.' },
-    mutationFn: (id: string) => api<void>(`/admin/users/${id}`, { method: 'DELETE' }),
+    mutationFn: (id: string) =>
+      api<void>(`/admin/users/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     onSuccess: () => qc.invalidateQueries({ queryKey: USERS_KEY }),
   });
 }
@@ -54,7 +55,8 @@ export function useDeleteInvite() {
   const qc = useQueryClient();
   return useMutation({
     meta: { errorMessage: 'Could not revoke the invite.' },
-    mutationFn: (id: string) => api<void>(`/admin/invites/${id}`, { method: 'DELETE' }),
+    mutationFn: (id: string) =>
+      api<void>(`/admin/invites/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     onSuccess: () => qc.invalidateQueries({ queryKey: INVITES_KEY }),
   });
 }

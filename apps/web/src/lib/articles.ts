@@ -275,7 +275,7 @@ export function registerMutationDefaults(qc: QueryClient): void {
     // normal error feedback instead of pausing silently (see queryClient.ts).
     networkMode: 'online',
     mutationFn: ({ articleId, read, starred, shared, shareNote }: ToggleVars) =>
-      api<void>(`/articles/${articleId}/state`, {
+      api<void>(`/articles/${encodeURIComponent(articleId)}/state`, {
         method: 'PATCH',
         body: { read, starred, shared, shareNote },
       }),

@@ -131,7 +131,7 @@ export function useUpdateFolder() {
       position?: number;
       viewMode?: ViewMode | null;
       sortOrder?: SortOrder | null;
-    }) => api<FolderRow>(`/folders/${id}`, { method: 'PATCH', body }),
+    }) => api<FolderRow>(`/folders/${encodeURIComponent(id)}`, { method: 'PATCH', body }),
     onMutate: async ({ id, ...patch }): Promise<TreeCtx> => {
       const ctx = await snapshotTree(qc);
       const moves = patch.parentId !== undefined || patch.position !== undefined;
@@ -163,7 +163,8 @@ export function useDeleteFolder() {
   const qc = useQueryClient();
   return useMutation({
     meta: { errorMessage: 'Could not delete the folder.' },
-    mutationFn: (id: string) => api<void>(`/folders/${id}`, { method: 'DELETE' }),
+    mutationFn: (id: string) =>
+      api<void>(`/folders/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     onMutate: async (id): Promise<TreeCtx> => {
       const ctx = await snapshotTree(qc);
       const removed = ctx.folders?.items.find((f) => f.id === id);
@@ -210,7 +211,7 @@ export function useUpdateSubscription({ inlineError = false } = {}) {
       inBlogroll?: boolean;
       attention?: AttentionTier;
       fetchIntervalSec?: number | null;
-    }) => api<SubscriptionRow>(`/feeds/${id}`, { method: 'PATCH', body }),
+    }) => api<SubscriptionRow>(`/feeds/${encodeURIComponent(id)}`, { method: 'PATCH', body }),
     onMutate: async ({ id, ...patch }): Promise<TreeCtx> => {
       const ctx = await snapshotTree(qc);
       const apply = (s: SubscriptionRow): SubscriptionRow => ({
@@ -317,7 +318,9 @@ export function useRefreshFeed() {
   return useMutation({
     meta: { errorMessage: 'Could not fetch the feed.' },
     mutationFn: (subscriptionId: string) =>
-      api<SubscriptionRow>(`/feeds/${subscriptionId}/refresh`, { method: 'POST' }),
+      api<SubscriptionRow>(`/feeds/${encodeURIComponent(subscriptionId)}/refresh`, {
+        method: 'POST',
+      }),
     onSuccess: (row) => {
       const before = qc
         .getQueryData<FeedsData>(['feeds'])
@@ -348,7 +351,10 @@ export function useChangeFeedUrl() {
     // The feed settings dialog shows URL errors next to the field.
     meta: { inlineError: true },
     mutationFn: ({ id, feedUrl }: { id: string; feedUrl: string }) =>
-      api<SubscriptionRow>(`/feeds/${id}/url`, { method: 'PATCH', body: { feedUrl } }),
+      api<SubscriptionRow>(`/feeds/${encodeURIComponent(id)}/url`, {
+        method: 'PATCH',
+        body: { feedUrl },
+      }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['feeds'] });
       qc.invalidateQueries({ queryKey: ['counts'] });
@@ -399,7 +405,7 @@ export function useUnsubscribe() {
   return useMutation({
     meta: { errorMessage: 'Could not unsubscribe.' },
     mutationFn: (subscriptionId: string) =>
-      api<void>(`/feeds/${subscriptionId}`, { method: 'DELETE' }),
+      api<void>(`/feeds/${encodeURIComponent(subscriptionId)}`, { method: 'DELETE' }),
     onMutate: async (subscriptionId): Promise<TreeCtx> => {
       const ctx = await snapshotTree(qc);
       qc.setQueryData<FeedsData>(['feeds'], (d) =>

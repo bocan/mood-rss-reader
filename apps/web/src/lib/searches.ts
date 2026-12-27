@@ -35,7 +35,10 @@ export function useRenameSavedSearch() {
   return useMutation({
     meta: { errorMessage: 'Could not rename the search.' },
     mutationFn: ({ id, name }: { id: string; name: string }) =>
-      api<SavedSearchDto>(`/searches/${id}`, { method: 'PATCH', body: { name } }),
+      api<SavedSearchDto>(`/searches/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: { name },
+      }),
     // Show the new name at once.
     onMutate: ({ id, name }) => {
       qc.setQueryData<{ items: SavedSearchDto[] }>(KEY, (d) =>
@@ -50,7 +53,8 @@ export function useDeleteSavedSearch() {
   const qc = useQueryClient();
   return useMutation({
     meta: { errorMessage: 'Could not delete the search.' },
-    mutationFn: (id: string) => api<void>(`/searches/${id}`, { method: 'DELETE' }),
+    mutationFn: (id: string) =>
+      api<void>(`/searches/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     onSettled: () => void qc.invalidateQueries({ queryKey: KEY }),
   });
 }
