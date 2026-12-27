@@ -377,6 +377,24 @@ test('invalid login responses do not reveal whether an account exists', async ()
   expect(missing.json()).toEqual(existing.json());
 });
 
+test('login rejects an oversized identifier or password with 400', async () => {
+  const longIdentifier = await app.inject({
+    method: 'POST',
+    url: '/api/auth/login',
+    payload: { identifier: 'a'.repeat(321), password: 'wrongpass' },
+    remoteAddress: testIp,
+  });
+  expect(longIdentifier.statusCode).toBe(400);
+
+  const longPassword = await app.inject({
+    method: 'POST',
+    url: '/api/auth/login',
+    payload: { identifier: 'alice', password: 'p'.repeat(257) },
+    remoteAddress: testIp,
+  });
+  expect(longPassword.statusCode).toBe(400);
+});
+
 test('repeated failed logins from one IP hit the login rate limit before the global limit', async () => {
   let last = 0;
   for (let i = 0; i < 11; i++) {

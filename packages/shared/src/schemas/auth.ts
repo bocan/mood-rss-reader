@@ -18,8 +18,8 @@ export type RegisterInput = z.infer<typeof registerSchema>;
 
 export const loginSchema = z.object({
   // Accepts either the email or the username in a single field.
-  identifier: z.string().min(1),
-  password: z.string().min(1),
+  identifier: z.string().min(1).max(320),
+  password: z.string().min(1).max(256),
 });
 export type LoginInput = z.infer<typeof loginSchema>;
 
