@@ -533,7 +533,8 @@ export async function articleRoutes(app: FastifyInstance): Promise<void> {
           readAt: read ? now : null,
           starredAt: input.starred ? now : null,
           sharedAt: input.shared ? now : null,
-          shareNote: input.shareNote ?? null,
+          // A note only exists on a shared item.
+          shareNote: input.shared ? (input.shareNote ?? null) : null,
         })
         .onConflictDoUpdate({
           target: [articleStates.userId, articleStates.articleId],
@@ -542,18 +543,34 @@ export async function articleRoutes(app: FastifyInstance): Promise<void> {
               ? { read: input.read, readAt: input.read ? now : null }
               : {}),
             ...(input.starred !== undefined
-              ? { starred: input.starred, starredAt: input.starred ? now : null }
-              : {}),
-            // Un-sharing clears the note so a re-share starts clean; an explicit
-            // shareNote in the same request still wins (spread order below).
-            ...(input.shared !== undefined
               ? {
-                  shared: input.shared,
-                  sharedAt: input.shared ? now : null,
-                  ...(input.shared ? {} : { shareNote: null }),
+                  starred: input.starred,
+                  // Keep the first star time on a repeated star.
+                  starredAt: input.starred
+                    ? sql`case when ${articleStates.starred} then ${articleStates.starredAt} else now() end`
+                    : null,
                 }
               : {}),
-            ...(input.shareNote !== undefined ? { shareNote: input.shareNote } : {}),
+            ...(input.shared !== undefined
+              ? input.shared
+                ? {
+                    shared: true,
+                    // Keep the first share time on a repeated share.
+                    sharedAt: sql`case when ${articleStates.shared} then ${articleStates.sharedAt} else now() end`,
+                    // A false -> true share starts clean unless this request
+                    // sets a note; an already-shared item keeps its note.
+                    shareNote:
+                      input.shareNote !== undefined
+                        ? input.shareNote
+                        : sql`case when ${articleStates.shared} then ${articleStates.shareNote} else null end`,
+                  }
+                : { shared: false, sharedAt: null, shareNote: null }
+              : input.shareNote !== undefined
+                ? {
+                    // A note cannot be stored on an unshared item.
+                    shareNote: sql`case when ${articleStates.shared} then ${input.shareNote} else null end`,
+                  }
+                : {}),
           },
         });
       return true;

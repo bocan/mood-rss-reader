@@ -91,6 +91,53 @@ describe('shared article state', () => {
     });
   });
 
+  test('repeated star and share keep their first timestamps', async () => {
+    const { user, article, cookie } = await seedReader();
+    const oldStar = new Date('2026-01-01T00:00:00Z');
+    const oldShare = new Date('2026-02-02T00:00:00Z');
+    await seedArticleState(user.id, article.id, {
+      starred: true,
+      starredAt: oldStar,
+      shared: true,
+      sharedAt: oldShare,
+      shareNote: 'keep me',
+    });
+
+    await patchState(cookie, article.id, { starred: true, shared: true });
+    const row = await stateRow(user.id, article.id);
+    expect(row).toMatchObject({
+      starred: true,
+      starredAt: oldStar,
+      shared: true,
+      sharedAt: oldShare,
+      shareNote: 'keep me',
+    });
+  });
+
+  test('a note cannot be stored on an unshared item and is cleared on re-share', async () => {
+    const { user, article, cookie } = await seedReader();
+
+    await patchState(cookie, article.id, { shareNote: 'hidden' });
+    let row = await stateRow(user.id, article.id);
+    expect(row!.shared).toBe(false);
+    expect(row!.shareNote).toBeNull();
+
+    await patchState(cookie, article.id, { shared: false, shareNote: 'also hidden' });
+    row = await stateRow(user.id, article.id);
+    expect(row!.shareNote).toBeNull();
+
+    // A legacy hidden note does not appear when the item is shared later.
+    await db
+      .update(articleStates)
+      .set({ shareNote: 'legacy hidden' })
+      .where(and(eq(articleStates.userId, user.id), eq(articleStates.articleId, article.id)));
+    await patchState(cookie, article.id, { shared: true });
+    row = await stateRow(user.id, article.id);
+    expect(row!.shared).toBe(true);
+    expect(row!.shareNote).toBeNull();
+    expect(row!.sharedAt).not.toBeNull();
+  });
+
   test('shared state and note ride the article detail', async () => {
     const { article, cookie } = await seedReader();
     await patchState(cookie, article.id, { shared: true, shareNote: 'note here' });
