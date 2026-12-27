@@ -10,12 +10,28 @@ export function App() {
   // query is pending but not yet fetching (isLoading false). Routing then
   // would read "signed out" and bounce through /login, which drops a deep
   // link's ?article= on the way back.
-  const { data: user, isPending } = useSession();
+  const { data: user, isPending, isPaused, isError } = useSession();
+
+  if (isPending && isPaused) {
+    return (
+      <div className="flex h-full items-center justify-center p-4 text-center text-sm text-muted-foreground">
+        Offline. Connect to the internet to sign in.
+      </div>
+    );
+  }
 
   if (isPending) {
     return (
       <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
         Loading…
+      </div>
+    );
+  }
+
+  if (isError && user === undefined) {
+    return (
+      <div className="flex h-full items-center justify-center p-4 text-center text-sm text-muted-foreground">
+        Could not check your session. Reload the page to try again.
       </div>
     );
   }
