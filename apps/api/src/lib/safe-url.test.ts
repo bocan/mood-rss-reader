@@ -63,4 +63,37 @@ describe('toSafeHttpUrl', () => {
     expect(toSafeHttpUrl('https://user:pass@example.com/')).toBeNull();
     expect(toSafeHttpUrl('https://user@example.com/')).toBeNull();
   });
+
+  test.each([
+    'http://127.0.0.1/',
+    'http://127.0.0.1:8080/admin',
+    'http://localhost/',
+    'http://localhost./',
+    'http://app.localhost/',
+    'http://[::1]/',
+    'http://10.0.0.1/',
+    'http://169.254.169.254/latest/meta-data/',
+    'http://192.168.1.1/',
+    'http://[::ffff:127.0.0.1]/',
+    'http://0x7f000001/',
+    'http://2130706433/',
+    'http://printer.local/',
+    'http://service.internal/',
+    'http://router.home.arpa/',
+    'http://intranet/',
+  ])('rejects private or local host %s', (value) => {
+    expect(toSafeHttpUrl(value)).toBeNull();
+  });
+
+  test('rejects relative links that resolve to a private host', () => {
+    expect(toSafeHttpUrl('/admin', 'http://127.0.0.1:8080/')).toBeNull();
+    expect(toSafeHttpUrl('next', 'http://localhost/feed/')).toBeNull();
+  });
+
+  test('keeps public IP literals', () => {
+    expect(toSafeHttpUrl('https://8.8.8.8/a')).toBe('https://8.8.8.8/a');
+    expect(toSafeHttpUrl('https://[2606:4700:4700::1111]/')).toBe(
+      'https://[2606:4700:4700::1111]/',
+    );
+  });
 });

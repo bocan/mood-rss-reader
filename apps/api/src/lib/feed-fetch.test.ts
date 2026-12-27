@@ -513,6 +513,33 @@ describe('feedArticleRows URL safety', () => {
     expect(rows[0]!.contentHtml).not.toContain('javascript:');
     expect(rows[0]!.contentHtml).not.toContain('href=');
   });
+
+  test('drops private hosts from stored links, images, and media', () => {
+    const rows = feedArticleRows(
+      'feed-1',
+      parseItems(
+        [
+          {
+            id: 'g1',
+            link: 'http://169.254.169.254/latest/meta-data/',
+            title: 't',
+            content:
+              '<p><img src="http://127.0.0.1/p.png"><a href="http://localhost/admin">x</a></p>',
+            summary: '<img src="http://192.168.1.1/card.jpg">',
+            enclosure: { url: 'http://[::1]/a.mp3', type: 'audio/mpeg' },
+            'media:content': { $: { url: 'http://10.0.0.5/t.jpg' } },
+          },
+        ],
+        'http://127.0.0.1:8080/',
+      ),
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.url).toBeNull();
+    expect(rows[0]!.imageUrl).toBeNull();
+    expect(rows[0]!.enclosureUrl).toBeNull();
+    expect(rows[0]!.enclosureType).toBeNull();
+    expect(rows[0]!.contentHtml).not.toMatch(/127\.0\.0\.1|localhost/);
+  });
 });
 
 describe('feedArticleRows limits', () => {
@@ -726,11 +753,16 @@ describe('resolveFavicon', () => {
   test('rejects an unsafe site URL and falls back for an unsafe icon href', () => {
     expect(resolveFavicon('javascript:alert(1)')).toBeNull();
     expect(resolveFavicon('data:text/html,<h1>x</h1>')).toBeNull();
+    expect(resolveFavicon('http://127.0.0.1:8080/')).toBeNull();
+    expect(resolveFavicon('http://localhost/')).toBeNull();
     expect(
       resolveFavicon('https://site.example', '<link rel="icon" href="javascript:alert(1)">'),
     ).toBe('https://site.example/favicon.ico');
     expect(
       resolveFavicon('https://site.example', '<link rel="icon" href="data:image/png;base64,AAAA">'),
+    ).toBe('https://site.example/favicon.ico');
+    expect(
+      resolveFavicon('https://site.example', '<link rel="icon" href="http://10.0.0.5/i.ico">'),
     ).toBe('https://site.example/favicon.ico');
   });
 });

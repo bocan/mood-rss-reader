@@ -75,9 +75,9 @@ describe('Content-Security-Policy frame-ancestors', () => {
 });
 
 describe('checkEmbeddable', () => {
-  test('treats an internal IP literal as unknown without fetching it', async () => {
+  test('blocks an internal IP literal without fetching it', async () => {
     await expect(checkEmbeddable('http://127.0.0.1:18099/page.html', APP)).resolves.toEqual({
-      embeddable: true,
+      embeddable: false,
       reason: null,
     });
   });
