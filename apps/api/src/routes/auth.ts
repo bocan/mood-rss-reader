@@ -14,7 +14,12 @@ import { invites, sessions, users } from '../db/schema.js';
 import { env, isProd } from '../env.js';
 import { inviteRedeemable, lockUserRoles } from '../lib/admin.js';
 import { getAppSettings } from '../lib/app-settings.js';
-import { clearLoginFailures, isLoginThrottled, recordLoginFailure } from '../lib/login-throttle.js';
+import {
+  clearAccountFailures,
+  clearLoginFailures,
+  reserveAccountAttempt,
+  reserveLoginAttempt,
+} from '../lib/login-throttle.js';
 import { hashPassword, verifyPassword } from '../lib/password.js';
 import { createSession, destroySession, resolveSession, SESSION_COOKIE } from '../lib/session.js';
 
@@ -198,13 +203,16 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     { config: { rateLimit: AUTH_RATE_LIMITS.login } },
     async (request, reply) => {
       const input = loginSchema.parse(request.body);
-      if (isLoginThrottled(input.identifier)) {
+      const throttled = {
+        error: 'TooManyRequests',
+        message: 'Too many login attempts. Try again later.',
+        statusCode: 429,
+      } as const;
+      // Reserve synchronously before any await so parallel attempts cannot all
+      // pass the limit check.
+      if (!reserveLoginAttempt(input.identifier)) {
         request.log.warn({ ip: request.ip }, 'login blocked by identifier throttle');
-        return reply.code(429).send({
-          error: 'TooManyRequests',
-          message: 'Too many login attempts. Try again later.',
-          statusCode: 429,
-        });
+        return reply.code(429).send(throttled);
       }
 
       const [user] = await db
@@ -212,6 +220,10 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
         .from(users)
         .where(or(eq(users.email, input.identifier), eq(users.username, input.identifier)))
         .limit(1);
+      if (user && !reserveAccountAttempt(user.id)) {
+        request.log.warn({ ip: request.ip }, 'login blocked by account throttle');
+        return reply.code(429).send(throttled);
+      }
 
       // Verify even when the user is missing to blunt timing-based enumeration.
       const digest =
@@ -220,7 +232,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
 
       // Reject disabled accounts identically to bad credentials (no oracle).
       if (!user || !ok || user.disabledAt !== null) {
-        recordLoginFailure(input.identifier);
+        // The reserved attempt stays counted as a failure.
         request.log.warn({ ip: request.ip }, 'login failed');
         return reply.code(401).send({
           error: 'Unauthorized',
@@ -230,6 +242,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       }
 
       clearLoginFailures(input.identifier);
+      clearAccountFailures(user.id);
       await issueSession(reply, user.id);
       return toPublicUser(user);
     },
