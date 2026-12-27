@@ -554,15 +554,20 @@ export function socialFeedProbes(url: string): string[] {
  * homepage. Never throws: an unreachable host yields an empty array.
  */
 export async function discoverFeedCandidates(url: string): Promise<FeedCandidate[]> {
+  const safeInput = toSafeHttpUrl(url);
+  if (!safeInput) return [];
+
   // Social profiles (SPEC-023): try the platform's own feed URL first. A miss
   // costs one request and falls through to generic discovery, so a site whose
   // URLs only look like a profile (medium.com/@user) still resolves.
-  for (const probeUrl of socialFeedProbes(url)) {
+  for (const probeUrl of socialFeedProbes(safeInput)) {
+    const safeProbe = toSafeHttpUrl(probeUrl);
+    if (!safeProbe) continue;
     try {
-      const probe = await httpGet(probeUrl, DISCOVERY_FETCH);
+      const probe = await httpGet(safeProbe, DISCOVERY_FETCH);
       if (probe.statusCode < 400) {
         const parsed = await parsesAsFeed(probe.body);
-        if (parsed) return [{ feedUrl: probeUrl, title: parsed.title ?? null }];
+        if (parsed) return [{ feedUrl: safeProbe, title: parsed.title ?? null }];
       }
     } catch {
       // fall through to generic discovery
@@ -571,7 +576,7 @@ export async function discoverFeedCandidates(url: string): Promise<FeedCandidate
 
   let res: Awaited<ReturnType<typeof httpGet>>;
   try {
-    res = await httpGet(url, DISCOVERY_FETCH);
+    res = await httpGet(safeInput, DISCOVERY_FETCH);
   } catch {
     return [];
   }
@@ -580,8 +585,8 @@ export async function discoverFeedCandidates(url: string): Promise<FeedCandidate
   const contentType = (firstHeader(res.headers['content-type']) ?? '').toLowerCase();
   const isFeedContentType = FEED_CONTENT_TYPES.some((t) => contentType.includes(t));
   const directParsed = await parsesAsFeed(res.body);
-  if (directParsed) return [{ feedUrl: url, title: directParsed.title ?? null }];
-  if (isFeedContentType) return [{ feedUrl: url, title: null }];
+  if (directParsed) return [{ feedUrl: safeInput, title: directParsed.title ?? null }];
+  if (isFeedContentType) return [{ feedUrl: safeInput, title: null }];
 
   // HTML page: collect <link rel="alternate" type="feed-ish">.
   const root = parse(res.body.slice(0, FEED_FETCH_LIMITS.discoveryHtmlChars));
@@ -593,30 +598,29 @@ export async function discoverFeedCandidates(url: string): Promise<FeedCandidate
     if (!FEED_LINK_TYPES.includes(type)) continue;
     const href = link.getAttribute('href');
     if (!href) continue;
-    try {
-      candidates.push({
-        feedUrl: new URL(href, url).href,
-        title: link.getAttribute('title') ?? null,
-      });
-    } catch {
-      // skip unresolvable href
-    }
+    const feedUrl = toSafeHttpUrl(href, safeInput);
+    if (!feedUrl) continue;
+    candidates.push({
+      feedUrl,
+      title: link.getAttribute('title') ?? null,
+    });
   }
 
   // Fallback: probe common feed paths against the origin.
   if (candidates.length === 0) {
     let origin: string;
     try {
-      origin = new URL(url).origin;
+      origin = new URL(safeInput).origin;
     } catch {
-      origin = url;
+      origin = safeInput;
     }
     const probes = await mapWithConcurrency(
       FALLBACK_PATHS,
       DISCOVERY_PROBE_CONCURRENCY,
       async (path): Promise<FeedCandidate | null> => {
         try {
-          const probeUrl = new URL(path, origin).href;
+          const probeUrl = toSafeHttpUrl(path, origin);
+          if (!probeUrl) return null;
           const probe = await httpGet(probeUrl, DISCOVERY_FETCH);
           if (probe.statusCode >= 400) return null;
           const parsed = await parsesAsFeed(probe.body);

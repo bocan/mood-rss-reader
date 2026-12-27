@@ -122,6 +122,33 @@ describe('discoverFeedCandidates', () => {
     expect(out).toEqual([]);
   });
 
+  test('skips alternate links with non-HTTP schemes or credentials', async () => {
+    const url = 'https://links.example/';
+    const feedUrl = 'https://links.example/safe.xml';
+    responses.set(
+      url,
+      html(
+        '<html><head>' +
+          '<link rel="alternate" type="application/rss+xml" href="javascript:alert(1)">' +
+          '<link rel="alternate" type="application/rss+xml" href="https://user:pass@evil.example/feed.xml">' +
+          '<link rel="alternate" type="application/rss+xml" href="/safe.xml" title="Safe">' +
+          '</head></html>',
+      ),
+    );
+    responses.set(feedUrl, {
+      headers: { 'content-type': 'application/rss+xml' },
+      body: RSS('Safe'),
+    });
+
+    expect(await discoverFeedCandidates(url)).toEqual([{ feedUrl, title: 'Safe' }]);
+  });
+
+  test('rejects a direct candidate with credentials', async () => {
+    vi.mocked(request).mockClear();
+    expect(await discoverFeedCandidates('https://user:pass@site.example/feed.xml')).toEqual([]);
+    expect(request).not.toHaveBeenCalled();
+  });
+
   test('returns empty for an unreachable host (no throw)', async () => {
     const out = await discoverFeedCandidates('https://down.example/');
     expect(out).toEqual([]);
