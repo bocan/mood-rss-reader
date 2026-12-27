@@ -1,5 +1,25 @@
 import { describe, expect, test } from 'vitest';
-import { changePasswordSchema, updateAccountSchema } from './auth.js';
+import { changePasswordSchema, loginSchema, updateAccountSchema } from './auth.js';
+
+describe('loginSchema', () => {
+  test('accepts an identifier up to 320 characters and a password up to 256 characters', () => {
+    expect(
+      loginSchema.safeParse({ identifier: 'a'.repeat(320), password: 'p'.repeat(256) }).success,
+    ).toBe(true);
+  });
+
+  test('rejects an identifier longer than 320 characters', () => {
+    expect(loginSchema.safeParse({ identifier: 'a'.repeat(321), password: 'secret' }).success).toBe(
+      false,
+    );
+  });
+
+  test('rejects a password longer than 256 characters', () => {
+    expect(loginSchema.safeParse({ identifier: 'alice', password: 'p'.repeat(257) }).success).toBe(
+      false,
+    );
+  });
+});
 
 describe('updateAccountSchema', () => {
   test('accepts a display-name-only update', () => {
