@@ -2,7 +2,7 @@ import type { FilterRuleDto } from '@rss/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { toast } from 'sonner';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { Toaster } from '@/components/ui/sonner';
 import type { SubscriptionRow } from '@/lib/folders';
 import { RulesSection } from './RulesSection';
@@ -59,6 +59,10 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   toast.dismiss();
+});
+afterAll(async () => {
+  // Let sonner's 200ms exit timer fire while jsdom still exists.
+  await new Promise((resolve) => setTimeout(resolve, 250));
 });
 
 function renderSection(rules: FilterRuleDto[]) {

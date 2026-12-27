@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { toast } from 'sonner';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { Toaster } from '@/components/ui/sonner';
 import { restoreBody, useUnsubscribe, type SubscriptionRow } from './folders';
 
@@ -56,6 +56,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
   // sonner keeps toasts in a module-level store; start each test clean.
   toast.dismiss();
+});
+afterAll(async () => {
+  // Let sonner's 200ms exit timer fire while jsdom still exists.
+  await new Promise((resolve) => setTimeout(resolve, 250));
 });
 
 const wrapper = ({ children }: { children: ReactNode }) => (

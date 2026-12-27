@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, renderHook, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { toast } from 'sonner';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { Toaster } from '@/components/ui/sonner';
 import {
   useFetchAllFeeds,
@@ -28,6 +28,10 @@ beforeEach(() => {
   );
 });
 afterEach(() => vi.unstubAllGlobals());
+afterAll(async () => {
+  // Let sonner's 200ms exit timer fire while jsdom still exists.
+  await new Promise((resolve) => setTimeout(resolve, 250));
+});
 
 const wrapper = ({ children }: { children: ReactNode }) => (
   <QueryClientProvider client={qc}>{children}</QueryClientProvider>
