@@ -255,7 +255,8 @@ await app.register(publicRoutes); // no prefix: serves /u/:slug and friends
 ```
 
 All three routes 404 unless a profile with that slug exists **and**
-`visibility === 'public'`. All send `cache-control: public, max-age=300`.
+`visibility === 'public'`. All send `cache-control: no-store` so revoked
+sharing is not served from a cache.
 Shared items are loaded newest-first, capped at 100, via the partial index
 (join `articles` + `feeds` for title/url/source metadata).
 
@@ -394,7 +395,7 @@ popover -> sidebar nodes + community pane -> settings card -> shortcut.
 
 - [ ] `article_states.shared/sharedAt/shareNote` and the partial index, plus
       the `profiles` table, exist via a committed migration; `pnpm
-    db:generate` reports no drift.
+db:generate` reports no drift.
 - [ ] PATCHing `{ shared: true }` stamps `sharedAt`; `{ shared: false }`
       clears `sharedAt` and `shareNote`; `{ shareNote }` updates the note
       without touching read/starred; all reflected in `GET /articles/:id`.

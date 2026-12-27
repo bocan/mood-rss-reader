@@ -413,8 +413,8 @@ hostname })` and `z.regexes.domain`. Already checked while writing this
   A home instance on `*.local` behind Caddy's internal certificate cannot be
   verified. Mastodon checks again when the user saves their Mastodon
   profile, not by itself.
-- **The page is cached for 5 minutes** (`cache-control: public,
-max-age=300`). A browser can show the old page just after a save.
+- **The page is not stored by caches** (`cache-control: no-store`). A save
+  or visibility change takes effect on the next request.
 - **Representative h-card.** `u-uid` and `u-url` must equal the URL of the
   page the card is on. Build it with `publicBase(request)`, and in tests read
   the base from the same request, not from a hard-coded host.
