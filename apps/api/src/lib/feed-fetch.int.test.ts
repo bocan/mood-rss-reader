@@ -52,6 +52,23 @@ beforeEach(async () => {
 
 const reload = async (id: string) => (await db.select().from(feeds).where(eq(feeds.id, id)))[0]!;
 
+test('concurrent fetches of one feed share one outbound request', async () => {
+  const feed = await seedFeed({ faviconUrl: 'https://x.example/favicon.ico' });
+  responses.set(feed.feedUrl, {
+    statusCode: 200,
+    body:
+      '<?xml version="1.0"?><rss version="2.0"><channel><title>Once</title>' +
+      '<item><title>One</title><guid>g1</guid></item></channel></rss>',
+  });
+  const { request } = await import('undici');
+  const before = vi.mocked(request).mock.calls.length;
+
+  await Promise.all([fetchAndStoreFeed(feed), fetchAndStoreFeed(feed)]);
+
+  expect(vi.mocked(request).mock.calls.length - before).toBe(1);
+  expect(await db.select().from(articles).where(eq(articles.feedId, feed.id))).toHaveLength(1);
+});
+
 test('records a fetch failure on the feed row', async () => {
   const feed = await seedFeed({ faviconUrl: 'https://x.example/favicon.ico' });
 

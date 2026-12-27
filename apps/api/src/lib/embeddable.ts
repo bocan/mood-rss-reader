@@ -74,12 +74,25 @@ export function frameBlock(
   return null;
 }
 
+// Concurrent checks of one page share one outbound request.
+const inflight = new Map<string, Promise<ArticleEmbeddable>>();
+
 /**
  * Ask the article's page whether it may show in a frame on our origin. Only
  * the headers are read. A page that cannot be reached counts as embeddable:
  * the Web view then lets the browser try, as it did before this check.
+ * Concurrent checks of the same URL share one fetch.
  */
-export async function checkEmbeddable(url: string, appOrigin: string): Promise<ArticleEmbeddable> {
+export function checkEmbeddable(url: string, appOrigin: string): Promise<ArticleEmbeddable> {
+  const key = `${appOrigin}\n${url}`;
+  const running = inflight.get(key);
+  if (running) return running;
+  const job = checkEmbeddableOnce(url, appOrigin).finally(() => inflight.delete(key));
+  inflight.set(key, job);
+  return job;
+}
+
+async function checkEmbeddableOnce(url: string, appOrigin: string): Promise<ArticleEmbeddable> {
   const unknown: ArticleEmbeddable = { embeddable: true, reason: null };
   let parsed: URL;
   try {

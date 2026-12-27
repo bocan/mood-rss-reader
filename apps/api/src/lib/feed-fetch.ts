@@ -691,12 +691,26 @@ async function adoptRenamedEntries(feedId: string, rows: NewArticleInsert[]): Pr
   }
 }
 
+// One fetch per feed at a time in this process: concurrent refreshes, subscribe
+// requests, and worker polls share the running promise instead of opening
+// duplicate outbound requests.
+const inflightFeeds = new Map<string, Promise<void>>();
+
 /**
  * Fetch a feed and persist its metadata, favicon, and articles. Errors are
  * recorded on the row (lastError / failureCount), never thrown, so a feed that
- * is momentarily down still yields a usable row.
+ * is momentarily down still yields a usable row. Concurrent calls for the same
+ * feed share one fetch.
  */
-export async function fetchAndStoreFeed(feed: FeedRow): Promise<void> {
+export function fetchAndStoreFeed(feed: FeedRow): Promise<void> {
+  const running = inflightFeeds.get(feed.id);
+  if (running) return running;
+  const job = fetchAndStoreFeedOnce(feed).finally(() => inflightFeeds.delete(feed.id));
+  inflightFeeds.set(feed.id, job);
+  return job;
+}
+
+async function fetchAndStoreFeedOnce(feed: FeedRow): Promise<void> {
   try {
     const result = await fetchAndParseFeed(feed.feedUrl, {
       etag: feed.etag,
