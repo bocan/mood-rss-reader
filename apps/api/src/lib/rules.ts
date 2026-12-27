@@ -1,4 +1,10 @@
-import { RULE_APPLY_LIMIT, type FilterRuleDto, type RuleAction, type RuleField } from '@rss/shared';
+import {
+  FIREHOSE_EXPIRY_DAYS,
+  RULE_APPLY_LIMIT,
+  type FilterRuleDto,
+  type RuleAction,
+  type RuleField,
+} from '@rss/shared';
 import { and, eq, isNull, or, sql } from 'drizzle-orm';
 import { db } from '../db/index.js';
 import { articleStates, filterRules, subscriptions } from '../db/schema.js';
@@ -24,6 +30,8 @@ export interface RuleArticle {
   author: string | null;
   contentText: string | null;
   summary: string | null;
+  publishedAt?: Date | null;
+  fetchedAt?: Date | null;
 }
 
 export interface RuleRow {
@@ -94,7 +102,8 @@ const addOnlyStates = {
  * Apply the rules of every subscriber of `feedId` to articles that were just
  * ingested. Only enabled rules of users subscribed to the feed now, scoped to
  * this feed or to all feeds. An article a rule marks read is born read: it
- * never shows as unread, and never counts.
+ * never shows as unread, and never counts. An expired item of a firehose
+ * subscription is also born read, so a star rule cannot make it unread.
  *
  * Never throws: a rule problem must not stop the poll loop (the same
  * contract as fetchAndStoreFeed). Returns the number of state rows written.
@@ -111,6 +120,7 @@ export async function applyFilterRules(
         field: filterRules.field,
         phrase: filterRules.phrase,
         action: filterRules.action,
+        attention: subscriptions.attention,
       })
       .from(filterRules)
       .innerJoin(
@@ -125,18 +135,35 @@ export async function applyFilterRules(
       );
     const hits = matchRules(rules as RuleRow[], batch);
     if (hits.length === 0) return 0;
+
     const now = new Date();
+    const expiryCutoff = now.getTime() - FIREHOSE_EXPIRY_DAYS * 24 * 60 * 60 * 1000;
+    const expired = new Set(
+      batch
+        .filter((article) => {
+          const sortTs = article.publishedAt ?? article.fetchedAt;
+          return sortTs != null && sortTs.getTime() < expiryCutoff;
+        })
+        .map((article) => article.id),
+    );
+    const firehoseUsers = new Set(
+      rules.filter((rule) => rule.attention === 'firehose').map((rule) => rule.userId),
+    );
+
     await db
       .insert(articleStates)
       .values(
-        hits.map((h) => ({
-          userId: h.userId,
-          articleId: h.articleId,
-          read: h.read,
-          starred: h.starred,
-          readAt: h.read ? now : null,
-          starredAt: h.starred ? now : null,
-        })),
+        hits.map((h) => {
+          const read = h.read || (firehoseUsers.has(h.userId) && expired.has(h.articleId));
+          return {
+            userId: h.userId,
+            articleId: h.articleId,
+            read,
+            starred: h.starred,
+            readAt: read ? now : null,
+            starredAt: h.starred ? now : null,
+          };
+        }),
       )
       .onConflictDoUpdate(addOnlyStates);
     return hits.length;

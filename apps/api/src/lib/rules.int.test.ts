@@ -181,6 +181,33 @@ test('a crafted phrase ingests fine and matches only literally', async () => {
   expect(await stateOf(user.id, 'no')).toBeNull();
 });
 
+test('a star rule on ingestion keeps expired firehose items read', async () => {
+  const feed = await seedFeed();
+  const firehoseUser = await seedUser();
+  const normalUser = await seedUser();
+  await seedSubscription(firehoseUser.id, feed.id, { attention: 'firehose' });
+  await seedSubscription(normalUser.id, feed.id);
+  for (const user of [firehoseUser, normalUser]) {
+    await addRule({
+      userId: user.id,
+      feedId: null,
+      field: 'title',
+      phrase: 'sponsored',
+      action: 'star',
+    });
+  }
+  const old = new Date(Date.now() - 20 * 24 * 60 * 60 * 1000);
+
+  await storeNewArticles(feed.id, [
+    { feedId: feed.id, guid: 'old', title: 'Sponsored old', publishedAt: old },
+    { feedId: feed.id, guid: 'fresh', title: 'Sponsored fresh' },
+  ]);
+
+  expect(await stateOf(firehoseUser.id, 'old')).toEqual({ read: true, starred: true });
+  expect(await stateOf(firehoseUser.id, 'fresh')).toEqual({ read: false, starred: true });
+  expect(await stateOf(normalUser.id, 'old')).toEqual({ read: false, starred: true });
+});
+
 test('rules act on NEW articles only: a stored row whose gap is filled is not new', async () => {
   const feed = await seedFeed();
   const user = await seedUser();
