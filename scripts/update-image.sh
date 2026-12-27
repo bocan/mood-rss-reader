@@ -45,7 +45,8 @@ API_SERVICE=${API_SERVICE:-api}
 NGINX_CONTAINER=${NGINX_CONTAINER-nginx}
 CERT_IDENTITY=${CERT_IDENTITY:-https://github.com/bocan/mood-rss-reader/.github/workflows/docker-publish.yml@refs/heads/main}
 CERT_ISSUER=https://token.actions.githubusercontent.com
-COSIGN_IMAGE=${COSIGN_IMAGE:-ghcr.io/sigstore/cosign/cosign:v3.1.3}
+# Pinned by digest: the verification binary itself must not change under us.
+COSIGN_IMAGE=${COSIGN_IMAGE:-ghcr.io/sigstore/cosign/cosign:v3.1.3@sha256:9e5c2f2edc34351160407ca3416c61855bdf9403c3c5936e0f0be7fc261611b8}
 READY_TIMEOUT=${READY_TIMEOUT:-90}
 PRUNE=${PRUNE:-1}
 
