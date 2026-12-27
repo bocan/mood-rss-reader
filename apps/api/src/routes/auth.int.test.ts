@@ -346,7 +346,7 @@ test('change-password: correct current swaps the password', async () => {
   expect((await login('alice', 'supersecret1')).statusCode).toBe(401);
 });
 
-test('change-password invalidates other sessions but keeps the current one', async () => {
+test('change-password rotates the session and invalidates every old session', async () => {
   const { user, cookie } = await registerAlice();
   const otherCookie = await loginAs(user); // a second device
   expect((await me(otherCookie)).statusCode).toBe(200);
@@ -357,8 +357,13 @@ test('change-password invalidates other sessions but keeps the current one', asy
   });
   expect(res.statusCode).toBe(204);
 
-  expect((await me(cookie)).statusCode).toBe(200); // current device still in
+  expect((await me(cookie)).statusCode).toBe(401); // old current token is rejected
   expect((await me(otherCookie)).statusCode).toBe(401); // other device signed out
+
+  const newToken = res.cookies.find((c) => c.name === 'rss_session')?.value;
+  expect(newToken).toBeTruthy();
+  expect(newToken).not.toBe(cookie.split('=')[1]);
+  expect((await me(`rss_session=${newToken}`)).statusCode).toBe(200);
 });
 
 test('change-password requires auth', async () => {

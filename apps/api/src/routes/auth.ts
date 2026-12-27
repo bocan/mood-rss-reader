@@ -301,8 +301,8 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     return toPublicUser(updated!);
   });
 
-  // Change the caller's password after confirming the current one. Other
-  // sessions are invalidated; the current session stays valid (SPEC-017).
+  // Change the caller's password after confirming the current one. Every
+  // existing session is invalidated; the response sets a fresh session (SPEC-017).
   app.post(
     '/auth/change-password',
     {
@@ -328,23 +328,16 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       }
 
       const passwordHash = await hashPassword(input.newPassword);
-      const currentToken = request.cookies[SESSION_COOKIE];
       await db.transaction(async (tx) => {
         await tx
           .update(users)
           .set({ passwordHash, updatedAt: new Date() })
           .where(eq(users.id, userId));
-        // Sign out every other device; keep the caller's current session working.
-        await tx
-          .delete(sessions)
-          .where(
-            and(
-              eq(sessions.userId, userId),
-              currentToken ? ne(sessions.id, currentToken) : undefined,
-            ),
-          );
+        // Sign out every device, including a copy of the caller's old cookie.
+        await tx.delete(sessions).where(eq(sessions.userId, userId));
       });
 
+      await issueSession(reply, userId);
       return reply.code(204).send();
     },
   );
