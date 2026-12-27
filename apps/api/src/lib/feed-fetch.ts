@@ -382,9 +382,23 @@ function newestItems(items: ParsedFeed['items'], limit: number): ParsedFeed['ite
   return items.filter((item) => keep.has(item));
 }
 
+/**
+ * One row per guid. Postgres rejects an upsert batch that affects the same
+ * (feed_id, guid) row twice, so duplicate entries in a feed must collapse
+ * before the insert. The first row in feed order wins.
+ */
+function uniqueByGuid(rows: NewArticleInsert[]): NewArticleInsert[] {
+  const seen = new Set<string>();
+  return rows.filter((row) => {
+    if (seen.has(row.guid)) return false;
+    seen.add(row.guid);
+    return true;
+  });
+}
+
 export function feedArticleRows(feedId: string, parsed: ParsedFeed): NewArticleInsert[] {
   const feedSiteUrl = capUrl(toSafeHttpUrl(parsed.link));
-  return newestItems(parsed.items, FEED_FETCH_LIMITS.items)
+  const rows = newestItems(parsed.items, FEED_FETCH_LIMITS.items)
     .map((item): NewArticleInsert | null => {
       const guid = guidKey(asId(item.guid) ?? asId(item.link) ?? asId(item.id));
       if (!guid) return null;
@@ -441,6 +455,7 @@ export function feedArticleRows(feedId: string, parsed: ParsedFeed): NewArticleI
       };
     })
     .filter((r): r is NewArticleInsert => r !== null);
+  return uniqueByGuid(rows);
 }
 
 /**
@@ -631,12 +646,13 @@ export async function discoverFeedCandidates(url: string): Promise<FeedCandidate
  * get its rules. A failure now stores nothing, and the next poll tries again.
  */
 export async function storeNewArticles(feedId: string, rows: NewArticleInsert[]): Promise<void> {
-  if (rows.length === 0) return;
-  await adoptRenamedEntries(feedId, rows);
+  const uniqueRows = uniqueByGuid(rows);
+  if (uniqueRows.length === 0) return;
+  await adoptRenamedEntries(feedId, uniqueRows);
   const written = await db.transaction(async (tx) => {
     const stored: (RuleArticle & { inserted: boolean })[] = [];
-    for (let offset = 0; offset < rows.length; offset += ARTICLE_INSERT_BATCH_SIZE) {
-      const batch = rows.slice(offset, offset + ARTICLE_INSERT_BATCH_SIZE);
+    for (let offset = 0; offset < uniqueRows.length; offset += ARTICLE_INSERT_BATCH_SIZE) {
+      const batch = uniqueRows.slice(offset, offset + ARTICLE_INSERT_BATCH_SIZE);
       const batchRows = await tx
         .insert(articles)
         .values(batch)

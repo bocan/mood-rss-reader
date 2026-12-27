@@ -560,6 +560,16 @@ describe('feedArticleRows limits', () => {
     expect(row!.contentText).toMatch(/the end$/);
   });
 
+  test('keeps one row per duplicate guid', () => {
+    const rows = rowsOf([
+      { guid: 'dup', title: 'First' },
+      { guid: 'dup', title: 'Second' },
+      { guid: 'other', title: 'Other' },
+    ]);
+    expect(rows.map((r) => r.guid)).toEqual(['dup', 'other']);
+    expect(rows[0]!.title).toBe('First');
+  });
+
   test('gives long ids that differ only at the end different keys', () => {
     const long = 'x'.repeat(FEED_FETCH_LIMITS.guidBytes);
     const items = [{ guid: `${long}1` }, { guid: `${long}2` }, { guid: long }];

@@ -38,7 +38,7 @@ vi.mock('undici', () => ({
   interceptors: { redirect: () => ({}) },
 }));
 
-const { FEED_FETCH_LIMITS, fetchAndStoreFeed } = await import('./feed-fetch.js');
+const { FEED_FETCH_LIMITS, fetchAndStoreFeed, storeNewArticles } = await import('./feed-fetch.js');
 const { db } = await import('../db/index.js');
 const { articles, feeds } = await import('../db/schema.js');
 const { loginAs, resetDb, seedArticle, seedFeed, seedSubscription, seedUser } =
@@ -67,6 +67,37 @@ test('concurrent fetches of one feed share one outbound request', async () => {
 
   expect(vi.mocked(request).mock.calls.length - before).toBe(1);
   expect(await db.select().from(articles).where(eq(articles.feedId, feed.id))).toHaveLength(1);
+});
+
+test('a feed with duplicate guids stores one row and records no error', async () => {
+  const feed = await seedFeed({ faviconUrl: 'https://x.example/favicon.ico' });
+  responses.set(feed.feedUrl, {
+    statusCode: 200,
+    body:
+      '<?xml version="1.0"?><rss version="2.0"><channel><title>Dupes</title>' +
+      '<item><title>First</title><guid>dup</guid></item>' +
+      '<item><title>Second</title><guid>dup</guid></item>' +
+      '<item><title>Other</title><guid>other</guid></item></channel></rss>',
+  });
+
+  await fetchAndStoreFeed(feed);
+
+  const stored = await db.select().from(articles).where(eq(articles.feedId, feed.id));
+  expect(stored).toHaveLength(2);
+  expect(stored.map((a) => a.guid).sort()).toEqual(['dup', 'other']);
+  expect(stored.find((a) => a.guid === 'dup')!.title).toBe('First');
+  expect((await reload(feed.id)).lastError).toBeNull();
+});
+
+test('storeNewArticles deduplicates rows before the upsert batch', async () => {
+  const feed = await seedFeed();
+  await storeNewArticles(feed.id, [
+    { feedId: feed.id, guid: 'same', title: 'First' },
+    { feedId: feed.id, guid: 'same', title: 'Second' },
+  ]);
+  const stored = await db.select().from(articles).where(eq(articles.feedId, feed.id));
+  expect(stored).toHaveLength(1);
+  expect(stored[0]!.title).toBe('First');
 });
 
 test('a hub or topic change clears the WebSub credentials and lease', async () => {
