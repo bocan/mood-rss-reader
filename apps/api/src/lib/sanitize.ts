@@ -8,8 +8,10 @@ import sanitizeHtml from 'sanitize-html';
  *
  * v2: summaries are stored as plain text (Atom `<summary type="html">` used to
  * land as raw markup and render as tags on cards).
+ * v3: relative media URLs (video/audio/source/track) are resolved and limited
+ * to HTTP(S), like links and images.
  */
-export const SANITIZER_VERSION = 2;
+export const SANITIZER_VERSION = 3;
 
 /** Allow known third-party video embeds (YouTube / Vimeo). */
 const ALLOW_EMBEDS = true;
@@ -33,6 +35,39 @@ function resolveUrl(value: string | undefined, base: string | null): string | nu
   } catch {
     return null;
   }
+}
+
+/** Resolve a URL and keep only HTTP(S), optionally upgrading http to https. */
+function resolveHttpUrl(
+  value: string | undefined,
+  base: string | null,
+  upgradeHttp = false,
+): string | null {
+  const resolved = resolveUrl(value, base);
+  if (!resolved) return null;
+  try {
+    const u = new URL(resolved);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+    if (upgradeHttp && u.protocol === 'http:') u.protocol = 'https:';
+    return u.href;
+  } catch {
+    return null;
+  }
+}
+
+function resolveMediaAttribs(
+  tagName: string,
+  attribs: Record<string, string>,
+  urlAttrs: string[],
+  baseUrl: string | null,
+) {
+  const next: Record<string, string> = { ...attribs };
+  for (const attr of urlAttrs) {
+    const resolved = resolveHttpUrl(next[attr], baseUrl);
+    if (resolved) next[attr] = resolved;
+    else delete next[attr];
+  }
+  return { tagName, attribs: next };
 }
 
 /** Merge the required hardening tokens into any existing rel value. */
@@ -171,6 +206,7 @@ export function sanitizeArticleHtml(html: string, baseUrl: string | null): strin
       video: ['http', 'https'],
       audio: ['http', 'https'],
       source: ['http', 'https'],
+      track: ['http', 'https'],
       ...(ALLOW_EMBEDS ? { iframe: ['http', 'https'] } : {}),
     },
     allowProtocolRelative: false,
@@ -192,24 +228,18 @@ export function sanitizeArticleHtml(html: string, baseUrl: string | null): strin
       },
       img: (tagName, attribs) => {
         const next: Record<string, string> = { ...attribs };
-        const resolved = resolveUrl(attribs.src, baseUrl);
-        if (resolved) {
-          const u = new URL(resolved);
-          if (u.protocol === 'http:') {
-            u.protocol = 'https:'; // upgrade http -> https
-            next.src = u.href;
-          } else if (u.protocol === 'https:') {
-            next.src = u.href;
-          } else {
-            delete next.src; // any other scheme: drop it
-          }
-        } else {
-          delete next.src;
-        }
+        const resolved = resolveHttpUrl(attribs.src, baseUrl, true);
+        if (resolved) next.src = resolved;
+        else delete next.src;
         next.loading = 'lazy';
         next.decoding = 'async';
         return { tagName, attribs: next };
       },
+      video: (tagName, attribs) =>
+        resolveMediaAttribs(tagName, attribs, ['src', 'poster'], baseUrl),
+      audio: (tagName, attribs) => resolveMediaAttribs(tagName, attribs, ['src'], baseUrl),
+      source: (tagName, attribs) => resolveMediaAttribs(tagName, attribs, ['src'], baseUrl),
+      track: (tagName, attribs) => resolveMediaAttribs(tagName, attribs, ['src'], baseUrl),
     },
     exclusiveFilter: (frame) =>
       // Drop 1x1 tracking pixels.
