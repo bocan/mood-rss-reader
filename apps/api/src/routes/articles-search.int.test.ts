@@ -170,6 +170,26 @@ test('search paginates with disjoint ordered pages and stops at the result cap',
   expect(cursor).toBeNull(); // terminated at the cap
 });
 
+test('a tampered search cursor cannot reset the seen count', async () => {
+  const { cookie } = await corpus();
+  const page = await app.inject({
+    method: 'GET',
+    url: '/api/articles?q=quantum&limit=1',
+    headers: { cookie },
+  });
+  const cursor = page.json().nextCursor as string;
+  const payload = cursor.slice(0, cursor.indexOf('.'));
+  const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+  const forged = Buffer.from(JSON.stringify({ ...parsed, n: 0 }), 'utf8').toString('base64url');
+
+  const res = await app.inject({
+    method: 'GET',
+    url: `/api/articles?q=quantum&limit=1&cursor=${encodeURIComponent(forged)}`,
+    headers: { cookie },
+  });
+  expect(res.statusCode).toBe(400);
+});
+
 test('a mode-mismatched cursor is rejected as 400, not 500', async () => {
   const { cookie } = await corpus();
 

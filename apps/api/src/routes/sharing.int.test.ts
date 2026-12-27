@@ -589,5 +589,16 @@ describe('community', () => {
       headers: { cookie },
     });
     expect(bad.statusCode).toBe(400);
+
+    const badDate = Buffer.from(
+      JSON.stringify({ t: 'not-a-date', id: '7f5df44c-808f-406b-b57f-0e58766e2ade' }),
+      'utf8',
+    ).toString('base64url');
+    const badDateRes = await app.inject({
+      method: 'GET',
+      url: `/api/shares/community?cursor=${encodeURIComponent(badDate)}`,
+      headers: { cookie },
+    });
+    expect(badDateRes.statusCode).toBe(400);
   });
 });
