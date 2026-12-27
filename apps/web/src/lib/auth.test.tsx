@@ -6,8 +6,13 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { useLogin, useLogout, useRegister, useSession } from './auth';
 import { SESSION_KEY } from './client-cache';
 import { OFFLINE_API_CACHE } from './offline-cache';
+import { readRememberedUser, rememberUser } from './offline-session';
 import { persister } from './persister';
-import { SIDEBAR_COLLAPSED_STORAGE_KEY, USER_STORAGE_KEYS } from './storage-keys';
+import {
+  OFFLINE_SESSION_STORAGE_KEY,
+  SIDEBAR_COLLAPSED_STORAGE_KEY,
+  USER_STORAGE_KEYS,
+} from './storage-keys';
 
 let qc: QueryClient;
 let fetchMock: ReturnType<typeof vi.fn>;
@@ -44,7 +49,10 @@ function seedOldUser(): void {
   qc.setQueryData(SESSION_KEY, OLD_USER);
   qc.setQueryData(['articles', {}], { pages: [] });
   qc.setQueryData(['admin', 'users'], [OLD_USER]);
-  for (const key of USER_STORAGE_KEYS) window.localStorage.setItem(key, 'old');
+  for (const key of USER_STORAGE_KEYS) {
+    if (key !== OFFLINE_SESSION_STORAGE_KEY) window.localStorage.setItem(key, 'old');
+  }
+  rememberUser(OLD_USER);
   window.localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, 'true');
 }
 
@@ -54,6 +62,7 @@ function expectOldDataCleared(): void {
   expect(removeClient).toHaveBeenCalled();
   expect(deleteCache).toHaveBeenCalledWith(OFFLINE_API_CACHE);
   for (const key of USER_STORAGE_KEYS) {
+    if (key === OFFLINE_SESSION_STORAGE_KEY) continue;
     expect(window.localStorage.getItem(key), key).toBeNull();
   }
   expect(window.localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY)).toBe('true');
@@ -95,6 +104,7 @@ describe('auth cache boundaries', () => {
 
     expect(qc.getQueryData(SESSION_KEY)).toEqual(NEW_USER);
     expectOldDataCleared();
+    expect(readRememberedUser()).toEqual(NEW_USER);
   });
 
   test('a successful registration clears cached data before setting the session', async () => {
@@ -114,6 +124,7 @@ describe('auth cache boundaries', () => {
 
     expect(qc.getQueryData(SESSION_KEY)).toEqual(NEW_USER);
     expectOldDataCleared();
+    expect(readRememberedUser()).toEqual(NEW_USER);
   });
 
   test('logout clears cached data and sets the session to null', async () => {
@@ -126,12 +137,24 @@ describe('auth cache boundaries', () => {
 
     expect(qc.getQueryData(SESSION_KEY)).toBeNull();
     expectOldDataCleared();
+    expect(readRememberedUser()).toBeUndefined();
+  });
+
+  test('a successful session check remembers the user for offline launch', async () => {
+    fetchMock.mockResolvedValue(jsonResponse(NEW_USER));
+    const { result } = renderHook(() => useSession(), { wrapper });
+
+    await waitFor(() => expect(result.current.data).toEqual(NEW_USER));
+    expect(readRememberedUser()).toEqual(NEW_USER);
   });
 
   test('a 401 from /auth/me clears cached data and resolves to signed out', async () => {
     qc.setQueryData(['articles', {}], { pages: [] });
     qc.setQueryData(['settings'], { theme: 'midnight' });
-    for (const key of USER_STORAGE_KEYS) window.localStorage.setItem(key, 'old');
+    for (const key of USER_STORAGE_KEYS) {
+      if (key !== OFFLINE_SESSION_STORAGE_KEY) window.localStorage.setItem(key, 'old');
+    }
+    rememberUser(OLD_USER);
     fetchMock.mockResolvedValue(jsonResponse(null, 401));
     const { result } = renderHook(() => useSession(), { wrapper });
 
@@ -141,5 +164,6 @@ describe('auth cache boundaries', () => {
     expect(removeClient).toHaveBeenCalled();
     expect(deleteCache).toHaveBeenCalledWith(OFFLINE_API_CACHE);
     expect(window.localStorage.getItem(USER_STORAGE_KEYS[0])).toBeNull();
+    expect(readRememberedUser()).toBeUndefined();
   });
 });

@@ -7,8 +7,10 @@ import type {
   UpdateAccountInput,
 } from '@rss/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 import { api, ApiRequestError } from './api';
 import { clearClientCaches, expireSession, SESSION_KEY } from './client-cache';
+import { readRememberedUser, rememberUser } from './offline-session';
 
 /** The instance's registration mode; drives what the register page offers. */
 export function useRegistrationMode() {
@@ -23,11 +25,14 @@ export function useRegistrationMode() {
 /** Current signed-in user, or null when anonymous. */
 export function useSession() {
   const qc = useQueryClient();
+  const [remembered] = useState(readRememberedUser);
   return useQuery<PublicUser | null>({
     queryKey: SESSION_KEY,
     queryFn: async () => {
       try {
-        return await api<PublicUser>('/auth/me');
+        const user = await api<PublicUser>('/auth/me');
+        rememberUser(user);
+        return user;
       } catch (err) {
         if (err instanceof ApiRequestError && err.status === 401) {
           await expireSession(qc);
@@ -36,6 +41,7 @@ export function useSession() {
         throw err;
       }
     },
+    ...(remembered ? { initialData: remembered, initialDataUpdatedAt: 0 } : {}),
     staleTime: 5 * 60_000,
   });
 }
@@ -48,6 +54,7 @@ export function useLogin() {
       api<PublicUser>('/auth/login', { method: 'POST', body: input }),
     onSuccess: async (user) => {
       await clearClientCaches(qc);
+      rememberUser(user);
       qc.setQueryData(SESSION_KEY, user);
     },
   });
@@ -61,6 +68,7 @@ export function useRegister() {
       api<PublicUser>('/auth/register', { method: 'POST', body: input }),
     onSuccess: async (user) => {
       await clearClientCaches(qc);
+      rememberUser(user);
       qc.setQueryData(SESSION_KEY, user);
     },
   });
@@ -73,7 +81,10 @@ export function useUpdateAccount() {
     meta: { inlineError: true },
     mutationFn: (input: UpdateAccountInput) =>
       api<PublicUser>('/auth/me', { method: 'PATCH', body: input }),
-    onSuccess: (user) => qc.setQueryData(SESSION_KEY, user),
+    onSuccess: (user) => {
+      rememberUser(user);
+      qc.setQueryData(SESSION_KEY, user);
+    },
   });
 }
 

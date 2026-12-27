@@ -4,6 +4,8 @@ export const THEME_STORAGE_KEY = 'rss-theme';
 export const FEED_SORT_STORAGE_KEY = 'reader:feed-sort';
 export const SIDEBAR_EXPANDED_STORAGE_KEY = 'reader:sidebar-expanded';
 export const LEGACY_UNREAD_ONLY_KEY = 'reader:unread-only';
+/** Cached user identity for a cold offline launch (#311). */
+export const OFFLINE_SESSION_STORAGE_KEY = 'reader:session';
 
 /** Device layout state. It holds no account data, so identity changes keep it. */
 export const SIDEBAR_COLLAPSED_STORAGE_KEY = 'reader:sidebar-collapsed';
@@ -15,4 +17,5 @@ export const USER_STORAGE_KEYS = [
   FEED_SORT_STORAGE_KEY,
   SIDEBAR_EXPANDED_STORAGE_KEY,
   LEGACY_UNREAD_ONLY_KEY,
+  OFFLINE_SESSION_STORAGE_KEY,
 ] as const;
