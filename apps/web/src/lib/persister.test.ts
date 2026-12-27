@@ -29,6 +29,12 @@ describe('shouldDehydrateQuery', () => {
     expect(shouldDehydrateQuery(q(['settings']))).toBe(false);
     expect(shouldDehydrateQuery(q(['admin', 'users']))).toBe(false);
   });
+
+  test('never persists article lists with a search query', () => {
+    expect(shouldDehydrateQuery(q(['articles', { q: 'secret', sort: 'newest' }]))).toBe(false);
+    expect(shouldDehydrateQuery(q(['articles', { q: '  ', sort: 'newest' }]))).toBe(true);
+    expect(shouldDehydrateQuery(q(['articles', { feedId: 'x', sort: 'newest' }]))).toBe(true);
+  });
 });
 
 describe('shouldDehydrateMutation', () => {
