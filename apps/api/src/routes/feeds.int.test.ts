@@ -48,7 +48,7 @@ const { buildApp } = await import('../app.js');
 const { db } = await import('../db/index.js');
 const { feeds, subscriptions } = await import('../db/schema.js');
 const { env } = await import('../env.js');
-const { loginAs, resetDb, seedFeed, seedUser } = await import('../../test/helpers.js');
+const { loginAs, resetDb, seedFeed, seedFolder, seedUser } = await import('../../test/helpers.js');
 
 const RSS = (title: string, items = 2) =>
   `<?xml version="1.0"?><rss version="2.0"><channel><title>${title}</title>` +
@@ -141,6 +141,40 @@ test('subscribing returns only the feed fields a client may see', async () => {
   for (const hidden of ['the-secret', 'the-token', owner.id]) {
     expect(res.body).not.toContain(hidden);
   }
+});
+
+test('subscribing into another user folder returns 400 before any fetch or insert', async () => {
+  const other = await seedUser();
+  const foreignFolder = await seedFolder(other.id);
+  const feedUrl = 'https://site.example/foreign-folder.xml';
+
+  const res = await app.inject({
+    method: 'POST',
+    url: '/api/feeds',
+    headers: { cookie },
+    payload: { url: feedUrl, folderId: foreignFolder.id },
+  });
+  expect(res.statusCode).toBe(400);
+  expect(res.json()).toMatchObject({ error: 'invalid_folder' });
+  expect(requestMock.count).toBe(0);
+
+  const subRows = await db.select().from(subscriptions);
+  expect(subRows).toHaveLength(0);
+});
+
+test('subscribing into an unknown folder returns 400, not 500', async () => {
+  const res = await app.inject({
+    method: 'POST',
+    url: '/api/feeds',
+    headers: { cookie },
+    payload: {
+      url: 'https://site.example/no-folder.xml',
+      folderId: '00000000-0000-4000-8000-000000000000',
+    },
+  });
+  expect(res.statusCode).toBe(400);
+  expect(res.json()).toMatchObject({ error: 'invalid_folder' });
+  expect(requestMock.count).toBe(0);
 });
 
 test('homepage with multiple feeds returns 409 with candidates and writes nothing', async () => {
