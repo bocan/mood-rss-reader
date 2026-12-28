@@ -11,6 +11,9 @@ export function registerAuth(app: FastifyInstance): void {
   app.decorateRequest('user', null);
 
   app.addHook('onRequest', async (request: FastifyRequest) => {
+    // Only API routes use request.user. Skip static assets and public pages so
+    // a signed-in session cookie does not cause a session query per asset.
+    if (!request.url.startsWith('/api/')) return;
     const token = request.cookies[SESSION_COOKIE];
     request.user = await resolveSession(token);
   });
