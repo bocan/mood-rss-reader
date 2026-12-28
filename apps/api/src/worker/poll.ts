@@ -1,4 +1,4 @@
-import { and, eq, exists, gt, isNull, lt, lte, or, sql } from 'drizzle-orm';
+import { and, asc, eq, exists, gt, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import { db } from '../db/index.js';
 import { feeds, subscriptions } from '../db/schema.js';
 import { env } from '../env.js';
@@ -16,7 +16,7 @@ import { ORPHAN_FEED_RESTORE_WINDOW_MS } from './orphans.js';
  */
 export async function findDueFeeds(): Promise<FeedRow[]> {
   const { defaultPollIntervalSec } = await getAppSettings();
-  return db
+  const due = db
     .select()
     .from(feeds)
     .where(
@@ -51,7 +51,15 @@ export async function findDueFeeds(): Promise<FeedRow[]> {
         ),
       ),
     )
+    // Oldest attempt first, so feeds not picked in one tick are first in the
+    // next. The id tie-break keeps the result deterministic.
+    .orderBy(
+      sql`${feeds.lastFetchedAt} asc nulls first`,
+      sql`${feeds.retryAt} asc nulls last`,
+      asc(feeds.id),
+    )
     .limit(200);
+  return due;
 }
 
 /**
