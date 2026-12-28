@@ -1,4 +1,4 @@
-import { importOpmlSchema, type ImportOpmlResult } from '@rss/shared';
+import { formatMegabytes, importOpmlSchema, type ImportOpmlResult } from '@rss/shared';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { db } from '../db/index.js';
@@ -75,7 +75,7 @@ export async function opmlRoutes(app: FastifyInstance): Promise<void> {
       if (Buffer.byteLength(input.opml, 'utf8') > env.OPML_MAX_BYTES) {
         return reply.code(413).send({
           error: 'opml_too_large',
-          message: `OPML exceeds ${env.OPML_MAX_BYTES} bytes`,
+          message: `OPML file is too large. The limit is ${formatMegabytes(env.OPML_MAX_BYTES)}.`,
           statusCode: 413,
         });
       }
