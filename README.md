@@ -33,7 +33,9 @@ each other.
   browser, and articles deduplicated globally no matter how many users
   subscribe.
 - **It works offline.** Installable PWA with cached articles, so the train
-  tunnel does not end your morning read.
+  tunnel does not end your morning read. On a phone, share a page to Mood
+  Reader to open a prefilled subscription. On desktop, the bookmarklet in
+  Settings does the same from any browser.
 - **It is part of the open web.** Share what you read on a public page that
   is itself a feed, publish your blogroll, get posts in seconds from feeds
   with a WebSub hub, and follow Mastodon and Bluesky people like any blog.

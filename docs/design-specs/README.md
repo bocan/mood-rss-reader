@@ -91,6 +91,7 @@ each other unless noted.
 | 025 | Saved searches (virtual feeds) + filter rules   | 006, 015      | Done   |
 | 026 | IndieWeb identity (h-card, rel="me", bookmarks) | 019, 020      | Done   |
 | 027 | New-article webhook notifications               | 021, 022, 025 | Done   |
+| 028 | PWA share target and subscribe bookmarklet      | 013, 023      | Done   |
 
 ## Scope summary
 
@@ -169,3 +170,7 @@ each other unless noted.
   Off / Must read / All feeds modes, quiet hours, test and remove controls,
   per-user/article dedupe, rule-read skipping, and SSRF-safe delivery from
   polling and WebSub ingestion.
+- **028 PWA share target and subscribe bookmarklet** - Android share sheet
+  entry to `/subscribe` with URL/title/text parsing and auto-submit, login
+  return that preserves the shared target, and a desktop bookmarklet in
+  Settings.
