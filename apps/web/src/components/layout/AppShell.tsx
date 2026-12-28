@@ -28,8 +28,9 @@ function focusMainContent(): void {
  * toggle); `bar` is the flexible middle region (scope chrome + view switcher).
  * The theme/account controls stay pinned to the right.
  *
- * `phoneMenu` (menu items) gives phones a calm header (#22): below `sm` the
- * theme and Sign out move into one "More actions" menu, after those items.
+ * `phoneMenu` (menu items) gives phones and tablets a calm header (#22 and
+ * #397): below `lg` the theme and Sign out move into one "More actions" menu,
+ * after those items.
  */
 export function AppShell({
   children,
@@ -45,7 +46,7 @@ export function AppShell({
   const { data: user } = useSession();
   const logout = useLogout();
   const navigate = useNavigate();
-  const wide = phoneMenu ? 'hidden sm:flex' : 'flex';
+  const wide = phoneMenu ? 'hidden lg:flex' : 'flex';
   const online = useOnlineStatus();
   const { settings } = useSettings();
 
@@ -111,7 +112,7 @@ export function AppShell({
           {phoneMenu && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" aria-label="More actions" className="sm:hidden">
+                <Button variant="ghost" size="icon" aria-label="More actions" className="lg:hidden">
                   <MoreVertical />
                 </Button>
               </DropdownMenuTrigger>
