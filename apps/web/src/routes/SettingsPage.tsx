@@ -218,9 +218,9 @@ function Segmented<T extends string>({
   onChange: (v: T) => void;
 }) {
   return (
-    <div className="flex items-center justify-between gap-4">
+    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
       <span className="text-sm">{label}</span>
-      <div className="inline-flex rounded-md border p-0.5">
+      <div className="inline-flex max-w-full flex-wrap rounded-md border p-0.5">
         {options.map((opt) => (
           <button
             key={opt}
@@ -228,7 +228,7 @@ function Segmented<T extends string>({
             aria-pressed={value === opt}
             onClick={() => onChange(opt)}
             className={cn(
-              'rounded px-3 py-1 text-sm transition-colors duration-150 motion-reduce:transition-none',
+              'whitespace-nowrap rounded px-3 py-1 text-sm transition-colors duration-150 motion-reduce:transition-none',
               value === opt
                 ? 'bg-primary text-primary-foreground'
                 : 'text-muted-foreground hover:text-foreground',
@@ -282,12 +282,18 @@ function ResetViewsRow() {
     });
   };
   return (
-    <div className="flex items-center justify-between gap-4">
+    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
       <span className="block text-xs text-muted-foreground">
         The view switcher saves a view for the feed or folder you are on. On All items, it changes
         this default.
       </span>
-      <Button size="sm" variant="outline" onClick={onReset} disabled={reset.isPending}>
+      <Button
+        size="sm"
+        variant="outline"
+        className="self-start sm:self-auto"
+        onClick={onReset}
+        disabled={reset.isPending}
+      >
         {reset.isPending ? 'Resetting…' : 'Reset feed and folder views'}
       </Button>
     </div>
