@@ -1,6 +1,6 @@
 import type { FilterRuleDto } from '@rss/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { toast } from 'sonner';
 import { afterAll, afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { Toaster } from '@/components/ui/sonner';
@@ -177,4 +177,98 @@ test('a refused rule shows the reason by the form', async () => {
   // Also while the list reload after the failure is still retrying: the
   // reason must not wait for it.
   expect(await screen.findByRole('alert')).toHaveTextContent('You can have up to 100 rules');
+});
+
+test('Edit saves field, phrase, feed, and action, then shows the new sentence', async () => {
+  renderSection([rule()]);
+  fireEvent.click(screen.getByRole('button', { name: 'Edit rule' }));
+  const form = screen.getByRole('form', { name: 'Edit rule' });
+  expect(form).toHaveTextContent('When the');
+  expect(within(form).getByRole('textbox', { name: 'Phrase' })).toHaveValue('sponsored');
+
+  fireEvent.change(within(form).getByRole('combobox', { name: 'Field' }), {
+    target: { value: 'author' },
+  });
+  fireEvent.change(within(form).getByRole('textbox', { name: 'Phrase' }), {
+    target: { value: ' Simon ' },
+  });
+  fireEvent.change(within(form).getByRole('combobox', { name: 'Feed' }), {
+    target: { value: 'f1' },
+  });
+  fireEvent.change(within(form).getByRole('combobox', { name: 'Action' }), {
+    target: { value: 'star' },
+  });
+  fireEvent.click(within(form).getByRole('button', { name: 'Save rule' }));
+
+  await waitFor(() =>
+    expect(calls('PATCH')).toEqual([
+      {
+        url: '/api/rules/r1',
+        body: { field: 'author', phrase: 'Simon', action: 'star', feedId: 'f1' },
+      },
+    ]),
+  );
+  expect(
+    await screen.findByText('When the author contains "Simon", in CSS Tricks, star it.'),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole('form', { name: 'Edit rule' })).not.toBeInTheDocument();
+});
+
+test('Edit sends only changed fields and keeps the enabled state', async () => {
+  renderSection([rule({ enabled: false })]);
+  fireEvent.click(screen.getByRole('button', { name: 'Edit rule' }));
+  const form = screen.getByRole('form', { name: 'Edit rule' });
+  fireEvent.change(within(form).getByRole('textbox', { name: 'Phrase' }), {
+    target: { value: 'advert' },
+  });
+  fireEvent.click(within(form).getByRole('button', { name: 'Save rule' }));
+
+  await waitFor(() =>
+    expect(calls('PATCH')).toEqual([{ url: '/api/rules/r1', body: { phrase: 'advert' } }]),
+  );
+  expect(await screen.findByText(/When the title contains "advert"/)).toBeInTheDocument();
+  expect(screen.getByRole('checkbox', { name: 'Rule on' })).not.toBeChecked();
+});
+
+test('Cancel closes the edit form without a PATCH', () => {
+  renderSection([rule()]);
+  fireEvent.click(screen.getByRole('button', { name: 'Edit rule' }));
+  const form = screen.getByRole('form', { name: 'Edit rule' });
+  fireEvent.change(within(form).getByRole('textbox', { name: 'Phrase' }), {
+    target: { value: 'changed' },
+  });
+  fireEvent.click(within(form).getByRole('button', { name: 'Cancel' }));
+
+  expect(screen.queryByRole('form', { name: 'Edit rule' })).not.toBeInTheDocument();
+  expect(
+    screen.getByText('When the title contains "sponsored", in all feeds, mark it read.'),
+  ).toBeInTheDocument();
+  expect(calls('PATCH')).toEqual([]);
+});
+
+test('a refused edit stays open with the reason and the typed values', async () => {
+  fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+    const method = init?.method ?? 'GET';
+    if (method === 'GET') return ok(200, { items: server });
+    return {
+      ok: false,
+      status: 400,
+      json: async () => ({
+        error: 'invalid_scope',
+        message: 'You do not follow that feed',
+        statusCode: 400,
+      }),
+    } as Response;
+  });
+  renderSection([rule()]);
+  fireEvent.click(screen.getByRole('button', { name: 'Edit rule' }));
+  const form = screen.getByRole('form', { name: 'Edit rule' });
+  fireEvent.change(within(form).getByRole('combobox', { name: 'Feed' }), {
+    target: { value: 'f1' },
+  });
+  fireEvent.click(within(form).getByRole('button', { name: 'Save rule' }));
+
+  expect(await screen.findByRole('alert')).toHaveTextContent('You do not follow that feed');
+  expect(screen.getByRole('form', { name: 'Edit rule' })).toBeInTheDocument();
+  expect(within(form).getByRole('combobox', { name: 'Feed' })).toHaveValue('f1');
 });

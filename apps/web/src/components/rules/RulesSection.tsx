@@ -1,9 +1,11 @@
 import {
   RULE_ACTIONS,
   RULE_FIELDS,
+  type CreateRuleInput,
   type FilterRuleDto,
   type RuleAction,
   type RuleField,
+  type UpdateRuleInput,
 } from '@rss/shared';
 import { Trash2 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
@@ -60,21 +62,43 @@ export function RulesSection() {
       {rules.length > 0 && (
         <ul className="space-y-2">
           {rules.map((rule) => (
-            <RuleItem key={rule.id} rule={rule} scope={scopeText(rule.feedId)} />
+            <RuleItem key={rule.id} rule={rule} scope={scopeText(rule.feedId)} subs={subs} />
           ))}
         </ul>
       )}
 
-      <AddRuleForm subs={subs} />
+      <RuleForm subs={subs} />
     </section>
   );
 }
 
-function RuleItem({ rule, scope }: { rule: FilterRuleDto; scope: string }) {
+function RuleItem({
+  rule,
+  scope,
+  subs,
+}: {
+  rule: FilterRuleDto;
+  scope: string;
+  subs: SubscriptionRow[];
+}) {
   const update = useUpdateRule();
   const remove = useDeleteRule();
   const apply = useApplyRule();
+  const [editing, setEditing] = useState(false);
   const sentence = `When the ${FIELD_LABEL[rule.field]} contains "${rule.phrase}", ${scope}, ${ACTION_LABEL[rule.action]}.`;
+
+  if (editing) {
+    return (
+      <li className="rounded-md border p-3 text-sm">
+        <RuleForm
+          subs={subs}
+          rule={rule}
+          onDone={() => setEditing(false)}
+          onCancel={() => setEditing(false)}
+        />
+      </li>
+    );
+  }
 
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border p-3 text-sm">
@@ -99,7 +123,7 @@ function RuleItem({ rule, scope }: { rule: FilterRuleDto; scope: string }) {
           {sentence}
         </span>
       </label>
-      <div className="ml-auto flex items-center gap-1">
+      <div className="ml-auto flex flex-wrap items-center gap-1">
         <Button
           size="sm"
           variant="outline"
@@ -112,6 +136,15 @@ function RuleItem({ rule, scope }: { rule: FilterRuleDto; scope: string }) {
           }
         >
           {apply.isPending ? 'Running…' : 'Run on existing articles'}
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-label="Edit rule"
+          title="Edit rule"
+          onClick={() => setEditing(true)}
+        >
+          Edit
         </Button>
         <Button
           size="icon"
@@ -129,36 +162,70 @@ function RuleItem({ rule, scope }: { rule: FilterRuleDto; scope: string }) {
   );
 }
 
-function AddRuleForm({ subs }: { subs: SubscriptionRow[] }) {
+function RuleForm({
+  subs,
+  rule,
+  onDone,
+  onCancel,
+}: {
+  subs: SubscriptionRow[];
+  rule?: FilterRuleDto;
+  onDone?: () => void;
+  onCancel?: () => void;
+}) {
   const create = useCreateRule();
-  const [field, setField] = useState<RuleField>('title');
-  const [phrase, setPhrase] = useState('');
-  const [feedId, setFeedId] = useState('');
-  const [action, setAction] = useState<RuleAction>('markRead');
+  const update = useUpdateRule({ inlineError: true });
+  const [field, setField] = useState<RuleField>(rule?.field ?? 'title');
+  const [phrase, setPhrase] = useState(rule?.phrase ?? '');
+  const [feedId, setFeedId] = useState(rule?.feedId ?? '');
+  const [action, setAction] = useState<RuleAction>(rule?.action ?? 'markRead');
   const [error, setError] = useState<string | null>(null);
+  const pending = rule ? update.isPending : create.isPending;
+  const failure = rule ? 'Could not save the rule.' : 'Could not add the rule.';
+  const goneFeed = Boolean(rule?.feedId && !subs.some((s) => s.feedId === rule.feedId));
 
-  function add(e: FormEvent) {
+  function submit(e: FormEvent) {
     e.preventDefault();
     setError(null);
-    create.mutate(
-      { field, phrase: phrase.trim(), action, feedId: feedId || null },
-      {
-        onSuccess: () => {
-          setPhrase('');
-          notify.success('Rule added. It applies to new articles as they arrive.');
+    const trimmed = phrase.trim();
+    const showError = (err: unknown) =>
+      setError(err instanceof ApiRequestError ? (err.body?.message ?? err.message) : failure);
+
+    if (rule) {
+      const patch: UpdateRuleInput = {};
+      if (field !== rule.field) patch.field = field;
+      if (trimmed !== rule.phrase) patch.phrase = trimmed;
+      if (action !== rule.action) patch.action = action;
+      if ((feedId || null) !== rule.feedId) patch.feedId = feedId || null;
+      if (Object.keys(patch).length === 0) {
+        onDone?.();
+        return;
+      }
+      update.mutate(
+        { id: rule.id, ...patch },
+        {
+          onSuccess: () => {
+            notify.success('Rule saved.');
+            onDone?.();
+          },
+          onError: showError,
         },
-        onError: (err) =>
-          setError(
-            err instanceof ApiRequestError
-              ? (err.body?.message ?? err.message)
-              : 'Could not add the rule.',
-          ),
+      );
+      return;
+    }
+
+    const input: CreateRuleInput = { field, phrase: trimmed, action, feedId: feedId || null };
+    create.mutate(input, {
+      onSuccess: () => {
+        setPhrase('');
+        notify.success('Rule added. It applies to new articles as they arrive.');
       },
-    );
+      onError: showError,
+    });
   }
 
   return (
-    <form onSubmit={add} className="space-y-2" aria-label="Add a rule">
+    <form onSubmit={submit} className="space-y-2" aria-label={rule ? 'Edit rule' : 'Add a rule'}>
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <span>When the</span>
         <select
@@ -191,6 +258,9 @@ function AddRuleForm({ subs }: { subs: SubscriptionRow[] }) {
           onChange={(e) => setFeedId(e.target.value)}
         >
           <option value="">in all feeds</option>
+          {goneFeed && rule?.feedId && (
+            <option value={rule.feedId}>in a feed you no longer follow</option>
+          )}
           {subs.map((s) => (
             <option key={s.feedId} value={s.feedId}>
               in {feedName(s)}
@@ -209,9 +279,14 @@ function AddRuleForm({ subs }: { subs: SubscriptionRow[] }) {
             </option>
           ))}
         </select>
-        <Button type="submit" size="sm" disabled={create.isPending}>
-          Add rule
+        <Button type="submit" size="sm" disabled={pending}>
+          {pending ? (rule ? 'Saving…' : 'Adding…') : rule ? 'Save rule' : 'Add rule'}
         </Button>
+        {rule && (
+          <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={onCancel}>
+            Cancel
+          </Button>
+        )}
       </div>
       {error && (
         <p role="alert" className="text-sm text-destructive">
