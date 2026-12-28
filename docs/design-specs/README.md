@@ -94,6 +94,7 @@ each other unless noted.
 | 028 | PWA share target and subscribe bookmarklet      | 013, 023      | Done   |
 | 029 | Realtime feed events for open tabs              | 021, 027      | Done   |
 | 030 | Phones open on the article list                 | 013           | Done   |
+| 031 | Automatic article view as an explicit choice    | 004, 018      | Done   |
 
 ## Scope summary
 
@@ -183,3 +184,7 @@ each other unless noted.
 - **030 Phones open on the article list** - The phone reader opens on the list
   instead of the feed picker, with a header Feeds control, a remembered last
   scope on the device, and browser Back preserving the picker return path.
+- **031 Automatic article view as an explicit choice** - Auto is a real selected
+  option in the reading pane with the resolved Feed or Extracted view shown as
+  secondary text, and a manual override can return to Auto for the open
+  article.

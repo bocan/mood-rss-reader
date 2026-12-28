@@ -375,7 +375,8 @@ the worker fetch each feed a single time regardless of how many people subscribe
 - [x] OPML import / export
 - [x] Reading views: cards, list, magazine (+ comfortable/compact density)
 - [x] Article views: Feed (the feed's own content), Extracted (readability),
-      and Web (the full page)
+      and Web (the full page), plus Automatic (per-article choice that you can
+      restore after a manual view switch)
 - [x] Full-text search (Postgres `tsvector`)
 - [x] Keyboard-driven navigation (j/k, mark read, star)
 - [x] Mark-all-read, filters (unread / starred / by folder)
