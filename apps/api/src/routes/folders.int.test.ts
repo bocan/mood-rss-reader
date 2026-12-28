@@ -158,6 +158,25 @@ test('rejects self-parenting, deep nesting, and nesting a folder that has childr
   expect(bodies[0].error).toBe('invalid_parent');
 });
 
+test('concurrent folder moves cannot make a cycle', async () => {
+  const user = await seedUser();
+  const a = await seedFolder(user.id, { name: 'A', position: 0 });
+  const b = await seedFolder(user.id, { name: 'B', position: 1 });
+  const cookie = await loginAs(user);
+
+  const res = await Promise.all([
+    patchFolder(cookie, a.id, { parentId: b.id }),
+    patchFolder(cookie, b.id, { parentId: a.id }),
+  ]);
+  expect(res.map((r) => r.statusCode).sort()).toEqual([200, 400]);
+
+  const rows = await db.select().from(folders).where(eq(folders.userId, user.id));
+  expect(rows).toHaveLength(2);
+  expect(rows.filter((f) => f.parentId === null)).toHaveLength(1);
+  const parent = rows.find((f) => f.parentId !== null)!;
+  expect(parent.parentId).toBe(rows.find((f) => f.id !== parent.id)!.id);
+});
+
 test('rejects a parent folder belonging to another user and leaves it untouched', async () => {
   const userA = await seedUser();
   const userB = await seedUser();
