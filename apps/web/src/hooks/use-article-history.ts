@@ -6,14 +6,15 @@ import { isUuid } from '@/lib/ids';
 export interface ReaderHistoryState {
   /** This article entry was pushed from the article list. */
   readerFromList?: boolean;
-  /** Phone layout: this entry is the article list step after the feed picker. */
-  phoneList?: boolean;
+  /** Phone layout: the feed picker step; absence means the article list. */
+  phoneFeeds?: boolean;
+  /** Phone list reached after picking from the feed picker; shows Back to feeds. */
+  phoneFromFeeds?: boolean;
 }
 
 /** Merge the list marker into any existing history state. */
 function withListMarker(state: unknown): Record<string, unknown> {
-  const base =
-    state && typeof state === 'object' ? (state as Record<string, unknown>) : undefined;
+  const base = state && typeof state === 'object' ? (state as Record<string, unknown>) : undefined;
   return { ...base, readerFromList: true };
 }
 

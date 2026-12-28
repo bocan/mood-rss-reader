@@ -27,7 +27,8 @@ each other.
 - **It respects your attention.** Unread-only mode, mark-all-read that does
   what it says with Undo, per-feed controls (custom titles, Skim / Must read
   attention levels, hide from All Items), and folders and subfolders that
-  drag and drop.
+  drag and drop. On a phone, it opens on your article list and remembers the
+  last feed or folder.
 - **It looks after itself.** Feeds are discovered from a plain site URL,
   favicons fetched, HTML sanitized server-side before it ever reaches your
   browser, and articles deduplicated globally no matter how many users

@@ -93,6 +93,7 @@ each other unless noted.
 | 027 | New-article webhook notifications               | 021, 022, 025 | Done   |
 | 028 | PWA share target and subscribe bookmarklet      | 013, 023      | Done   |
 | 029 | Realtime feed events for open tabs              | 021, 027      | Done   |
+| 030 | Phones open on the article list                 | 013           | Done   |
 
 ## Scope summary
 
@@ -179,3 +180,6 @@ each other unless noted.
   authenticated SSE stream deliver feed updates from both WebSub and the
   worker poller; open tabs invalidate counts, feeds, and the new-article
   banner without moving the list, with polling as fallback.
+- **030 Phones open on the article list** - The phone reader opens on the list
+  instead of the feed picker, with a header Feeds control, a remembered last
+  scope on the device, and browser Back preserving the picker return path.

@@ -94,6 +94,7 @@ import {
   useUpdateFolder,
   useUpdateSubscription,
 } from '@/lib/folders';
+import { readPhoneScope, writePhoneScope } from '@/lib/phone-scope';
 import { useProfile } from '@/lib/profile';
 import { useExpandedFolders } from '@/lib/sidebar-expanded';
 import { resolveSharedUrl } from '@/lib/share-target';
@@ -137,9 +138,9 @@ export function ReaderPage() {
   const navigate = useNavigate();
 
   // Phone-only stacked navigation: feeds -> list (-> reader, driven by the
-  // ?article param). Starts on the feed picker, which desktop keeps in the
-  // sidebar but phones otherwise cannot reach.
-  const { step: mobileStep, goToList, backToFeeds } = usePhoneStep(isPhone);
+  // ?article param). Phones open on the list; the feed picker is a pushed
+  // step, which desktop keeps in the sidebar.
+  const { step: mobileStep, fromFeeds, goToList, backToFeeds } = usePhoneStep(isPhone);
 
   // Sidebar ordering: by name, by unread, or manual (#27). Persisted locally.
   const [feedSort, setFeedSort] = useState<FeedSort>(() => {
@@ -202,7 +203,15 @@ export function ReaderPage() {
   const failingFeeds = problemFeeds(subs).length;
   const [problemsOpen, setProblemsOpen] = useState(false);
 
-  const [filters, setFilters] = useState<ArticleFilters>({ sort: 'newest' });
+  const [filters, setFilters] = useState<ArticleFilters>(() =>
+    isPhone ? { sort: 'newest', ...readPhoneScope() } : { sort: 'newest' },
+  );
+  // Remember the phone's last scope so a reload returns to the same feed,
+  // folder, or shelf. Desktop does not touch this key.
+  useEffect(() => {
+    if (!isPhone) return;
+    writePhoneScope(filters);
+  }, [isPhone, filters]);
 
   // Community mode (SPEC-019): swaps the content region to other users'
   // shares. Not filter-driven; any scope pick returns to the article surface.
@@ -756,12 +765,13 @@ export function ReaderPage() {
       {isPhone && mobileStep === 'list' && !selectedId && (
         <Button
           variant="ghost"
-          size="icon"
-          aria-label="Back to feeds"
-          className="-ml-1 shrink-0 pointer-coarse:size-11"
+          size="sm"
+          className="-ml-1 shrink-0 gap-1 px-2 pointer-coarse:min-h-[44px]"
+          title={fromFeeds ? 'Back to feeds' : 'Choose a feed'}
           onClick={backToFeeds}
         >
-          <ChevronLeft />
+          {fromFeeds && <ChevronLeft className="size-4" />}
+          Feeds
         </Button>
       )}
       <span
