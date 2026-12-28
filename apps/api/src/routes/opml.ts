@@ -1,4 +1,9 @@
-import { formatMegabytes, importOpmlSchema, type ImportOpmlResult } from '@rss/shared';
+import {
+  formatMegabytes,
+  importOpmlSchema,
+  OPML_EXPORT_FILENAME,
+  type ImportOpmlResult,
+} from '@rss/shared';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { db } from '../db/index.js';
@@ -300,7 +305,7 @@ export async function opmlRoutes(app: FastifyInstance): Promise<void> {
     const xml = buildOpml(await buildUserFeedTree(request.user!.id));
     return reply
       .header('content-type', 'text/x-opml; charset=utf-8')
-      .header('content-disposition', 'attachment; filename="reader-subscriptions.opml"')
+      .header('content-disposition', `attachment; filename="${OPML_EXPORT_FILENAME}"`)
       .send(xml);
   });
 }

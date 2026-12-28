@@ -385,7 +385,9 @@ test('export produces OPML with the right headers and nesting', async () => {
   const res = await app.inject({ method: 'GET', url: '/api/opml/export', headers: { cookie } });
   expect(res.statusCode).toBe(200);
   expect(res.headers['content-type']).toContain('text/x-opml');
-  expect(res.headers['content-disposition']).toContain('reader-subscriptions.opml');
+  expect(res.headers['content-disposition']).toContain(
+    'attachment; filename="mood-reader-subscriptions.opml"',
+  );
   expect(res.body).toContain('xmlUrl="https://a.example/1"');
   expect(res.body).toContain('htmlUrl="https://a.example"');
   expect(res.body).toContain('title="Inner"');
