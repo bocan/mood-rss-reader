@@ -23,7 +23,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link } from 'react-router';
 import { AppShell } from '@/components/layout/AppShell';
 import { MobileNav } from '@/components/layout/MobileNav';
 import { mobileNavTab } from '@/components/layout/mobile-nav-tab';
@@ -58,6 +58,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { useArticleHistory } from '@/hooks/use-article-history';
 import { useArticleSurface } from '@/hooks/use-article-surface';
 import { useAutoOpenTop } from '@/hooks/use-auto-open';
 import { useArticleToggles } from '@/hooks/use-article-toggles';
@@ -74,7 +75,6 @@ import { useSession } from '@/lib/auth';
 import { useCommunityShares } from '@/lib/community';
 import { ATTENTION_LABELS } from '@/lib/attention';
 import { emptyReason, nextUnreadFeed } from '@/lib/empty-state';
-import { isUuid } from '@/lib/ids';
 import { unreadForScope } from '@/lib/scope-count';
 import {
   canSaveSearch,
@@ -292,24 +292,7 @@ export function ReaderPage() {
   // that describe the list use this; the switch itself stays global.
   const listUnreadOnly = unreadOnly || filters.unread === true;
 
-  const [searchParams, setSearchParams] = useSearchParams();
-  const rawArticleId = searchParams.get('article');
-  // Only a real article UUID may drive fetches and the reader pane.
-  const selectedId = isUuid(rawArticleId) ? rawArticleId : null;
-  // Stepping between articles (#23) replaces the history entry, so Back
-  // still returns to the list instead of walking back through every article.
-  const selectArticle = (id: string, { replace = false } = {}) => {
-    if (!isUuid(id)) return;
-    const next = new URLSearchParams(searchParams);
-    next.set('article', id);
-    setSearchParams(next, { replace });
-  };
-  const clearArticle = () => {
-    if (!searchParams.has('article')) return; // idempotent: no spurious history entry
-    const next = new URLSearchParams(searchParams);
-    next.delete('article');
-    setSearchParams(next);
-  };
+  const { selectedId, selectArticle, clearArticle } = useArticleHistory();
 
   // Advance the phone flow to the list when a scope is chosen. The reader step
   // is driven by the ?article search param, so hardware/browser back pops the
@@ -320,7 +303,7 @@ export function ReaderPage() {
   // region resets to the new scope's list/cards/magazine instead of stranding the
   // old article in view while the list underneath changes feeds.
   const pickScope = (apply: () => void) => {
-    clearArticle();
+    clearArticle({ replace: true });
     setCommunityOpen(false);
     endSearch();
     apply();
@@ -328,7 +311,7 @@ export function ReaderPage() {
   };
   // The one scope change that keeps the query: widen it to every feed.
   const searchAllFeeds = () => {
-    clearArticle();
+    clearArticle({ replace: true });
     setFilters({ sort: 'newest' });
   };
   // An unsubscribed feed in view falls back to All items (#16).
@@ -337,7 +320,7 @@ export function ReaderPage() {
     [feedsData],
   );
   useLeaveGoneFeed(filters.feedId, subscribedFeedIds, () => {
-    clearArticle();
+    clearArticle({ replace: true });
     setFilters({ sort: 'newest' });
   });
   // A deleted folder in view falls back to All items too.
@@ -346,11 +329,11 @@ export function ReaderPage() {
     [foldersData],
   );
   useLeaveGoneFolder(filters.folderId, folderIds, () => {
-    clearArticle();
+    clearArticle({ replace: true });
     setFilters({ sort: 'newest' });
   });
   const openCommunity = () => {
-    clearArticle();
+    clearArticle({ replace: true });
     setCommunityOpen(true);
     goToList();
   };
@@ -365,7 +348,7 @@ export function ReaderPage() {
       savedSearchData?.items.find((s) => showsSavedSearch(s, filters, searchInput))) ||
     null;
   const openSavedSearch = (s: SavedSearchDto) => {
-    clearArticle();
+    clearArticle({ replace: true });
     setCommunityOpen(false);
     setFilters(savedSearchFilters(s));
     setSearchInput(s.q);
@@ -405,7 +388,7 @@ export function ReaderPage() {
     listKey: `${view}:${JSON.stringify(effectiveFilters)}`,
     firstId: surface.items[0]?.id,
     selectedId,
-    open: (id) => selectArticle(id, { replace: true }),
+    open: (id) => selectArticle(id),
     onMovedOn: (id) => {
       const item = surface.items.find((a) => a.id === id);
       if (settings.markReadOnOpen && item && !item.read) toggleAnyState(id, { read: true });
@@ -537,7 +520,7 @@ export function ReaderPage() {
     const next = (at + delta + feedOrder.length) % feedOrder.length;
     const feedId = feedOrder[at === -1 && delta < 0 ? feedOrder.length - 1 : next];
     if (feedId) {
-      clearArticle(); // same reset as clicking a feed: don't strand the open article
+      clearArticle({ replace: true }); // same reset as clicking a feed: don't strand the open article
       setCommunityOpen(false); // else the header still says "Community" (#39)
       endSearch();
       setFilters({ feedId, sort: 'newest' });
@@ -968,7 +951,7 @@ export function ReaderPage() {
               view={view}
               selectedId={selectedId}
               onSelect={(a) => selectArticle(a.id)}
-              onBack={clearArticle}
+              onBack={() => clearArticle()}
               stepper={stepper}
               header={searchStrip}
               empty={emptyState}
@@ -996,7 +979,7 @@ export function ReaderPage() {
                 {selectedId ? (
                   <div className="flex h-full flex-col">
                     <button
-                      onClick={clearArticle}
+                      onClick={() => clearArticle()}
                       className="flex min-h-[44px] items-center gap-1 border-b p-2 text-sm text-muted-foreground hover:text-foreground lg:hidden"
                     >
                       <ChevronLeft className="size-4" /> Back to articles

@@ -29,7 +29,7 @@ export function useAutoOpenTop({
   /** The top article of the list on screen, once it has loaded. */
   firstId: string | undefined;
   selectedId: string | null;
-  /** Open an article without a new history entry. */
+  /** Open the top article. The caller records its history entry. */
   open: (id: string) => void;
   onMovedOn: (id: string) => void;
 }): { autoOpenedId: string | null; claim: (id: string) => void } {
