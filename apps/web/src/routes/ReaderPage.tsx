@@ -63,6 +63,7 @@ import { useAutoOpenTop } from '@/hooks/use-auto-open';
 import { useArticleToggles } from '@/hooks/use-article-toggles';
 import type { ArticleFilters, ArticleListItem } from '@/hooks/use-articles';
 import { useLeaveGoneFeed } from '@/hooks/use-leave-gone-feed';
+import { useLeaveGoneFolder } from '@/hooks/use-leave-gone-folder';
 import { useListView, useSortOrder, type SortScope, type ViewScope } from '@/hooks/use-list-view';
 import { useShortcuts } from '@/hooks/use-shortcuts';
 import { useSidebar } from '@/hooks/use-sidebar';
@@ -336,6 +337,15 @@ export function ReaderPage() {
     [feedsData],
   );
   useLeaveGoneFeed(filters.feedId, subscribedFeedIds, () => {
+    clearArticle();
+    setFilters({ sort: 'newest' });
+  });
+  // A deleted folder in view falls back to All items too.
+  const folderIds = useMemo(
+    () => (foldersData ? new Set(foldersData.items.map((f) => f.id)) : undefined),
+    [foldersData],
+  );
+  useLeaveGoneFolder(filters.folderId, folderIds, () => {
     clearArticle();
     setFilters({ sort: 'newest' });
   });
