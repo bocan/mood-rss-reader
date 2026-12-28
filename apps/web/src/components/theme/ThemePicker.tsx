@@ -1,7 +1,8 @@
 import { THEMES, type ThemeSetting } from '@rss/shared';
 import { Palette } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useTheme } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 
@@ -80,23 +81,6 @@ export function ThemeTiles({ onPick }: { onPick?: () => void }) {
 export function ThemePickerButton() {
   const [open, setOpen] = useState(false);
   const { preview } = useTheme();
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: PointerEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
-    window.addEventListener('pointerdown', onDown);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('pointerdown', onDown);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [open]);
 
   // Reverting the preview when the popover closes keeps the saved theme showing.
   useEffect(() => {
@@ -104,22 +88,15 @@ export function ThemePickerButton() {
   }, [open, preview]);
 
   return (
-    <div className="relative" ref={ref}>
-      <Button
-        variant="ghost"
-        size="icon"
-        aria-label="Theme"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-      >
-        <Palette />
-      </Button>
-      {open && (
-        <div className="absolute right-0 z-50 mt-2 w-64 rounded-xl border bg-popover p-2 shadow-lg">
-          <ThemeTiles onPick={() => setOpen(false)} />
-        </div>
-      )}
-    </div>
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button variant="ghost" size="icon" aria-label="Theme" title="Theme">
+          <Palette />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className="w-64 p-2" align="end" aria-label="Theme">
+        <ThemeTiles onPick={() => setOpen(false)} />
+      </PopoverContent>
+    </Popover>
   );
 }

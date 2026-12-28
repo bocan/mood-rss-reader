@@ -1,6 +1,4 @@
-import { X } from 'lucide-react';
-import { useEffect } from 'react';
-import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { SHORTCUTS, type Shortcut } from '@/lib/shortcuts/registry';
 
 /**
@@ -42,17 +40,6 @@ export function ShortcutsOverlay({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onOpenChange(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onOpenChange]);
-
-  if (!open) return null;
-
   // Group in registry order so adding an entry needs no other edit.
   const groups = SHORTCUTS.reduce<Record<string, Shortcut[]>>((acc, s) => {
     (acc[s.group] ??= []).push(s);
@@ -60,28 +47,11 @@ export function ShortcutsOverlay({
   }, {});
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Keyboard shortcuts"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-      onMouseDown={() => onOpenChange(false)}
-    >
-      <div
-        className="max-h-[80vh] w-full max-w-lg overflow-y-auto rounded-lg border bg-background p-4 shadow-lg"
-        onMouseDown={(e) => e.stopPropagation()}
-      >
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-sm font-semibold">Keyboard shortcuts</h2>
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Close"
-            onClick={() => onOpenChange(false)}
-          >
-            <X />
-          </Button>
-        </div>
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[80vh] max-w-lg overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Keyboard shortcuts</DialogTitle>
+        </DialogHeader>
 
         <div className="space-y-4">
           {Object.entries(groups).map(([group, items]) => (
@@ -104,7 +74,7 @@ export function ShortcutsOverlay({
             </section>
           ))}
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -153,6 +153,7 @@ function AccountSection() {
           type="password"
           className={inputClass}
           placeholder="Current password"
+          aria-label="Current password"
           value={current}
           onChange={(e) => setCurrent(e.target.value)}
           autoComplete="current-password"
@@ -161,6 +162,7 @@ function AccountSection() {
           type="password"
           className={inputClass}
           placeholder="New password (min 8 characters)"
+          aria-label="New password"
           value={next}
           onChange={(e) => setNext(e.target.value)}
           autoComplete="new-password"
@@ -169,6 +171,7 @@ function AccountSection() {
           type="password"
           className={inputClass}
           placeholder="Confirm new password"
+          aria-label="Confirm new password"
           value={confirm}
           onChange={(e) => setConfirm(e.target.value)}
           autoComplete="new-password"

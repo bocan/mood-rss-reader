@@ -83,6 +83,7 @@ function FeedsSection() {
           max={1440}
           value={mins}
           placeholder={current != null ? String(current) : '15'}
+          aria-label="Default poll interval in minutes"
           onChange={(e) => setMins(e.target.value)}
           className="h-9 w-28 rounded-md border border-input bg-background px-3 text-sm"
         />
