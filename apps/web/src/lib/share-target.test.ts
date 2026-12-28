@@ -61,10 +61,10 @@ describe('resolveSharedUrl', () => {
 describe('bookmarkletHref', () => {
   test('opens this origin with the current page URL and title encoded', () => {
     const href = bookmarkletHref('https://reader.example/');
-    expect(href.startsWith('javascript:')).toBe(true);
-    expect(href).toContain('https://reader.example/subscribe');
-    expect(href).toContain('encodeURIComponent(location.href)');
-    expect(href).toContain('encodeURIComponent(document.title)');
-    expect(href).toContain('/subscribe');
+    expect(href).toBe(
+      `javascript:(function(){window.open("https://reader.example/subscribe"` +
+        `+'?url='+encodeURIComponent(location.href)` +
+        `+'&title='+encodeURIComponent(document.title),'_blank','noopener')})()`,
+    );
   });
 });
