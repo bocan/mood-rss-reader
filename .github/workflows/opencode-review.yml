@@ -1,0 +1,24 @@
+name: OpenCode review
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+
+concurrency:
+  group: opencode-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  review:
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+      id-token: write
+      actions: read
+    uses: dceoy/opencode-action/.github/workflows/opencode-review.yml@e48baab051be7eea31d8d031c3fe697e5e02d3b3 # v1.2.1
+    with:
+      model: opencode/deepseek-v4.1-flash-free
+      use-github-token: true
