@@ -154,24 +154,48 @@ test('the Web view keeps the header in place at every size', () => {
   expect(header.parentElement).not.toHaveClass('max-md:overflow-y-auto');
 });
 
-test('auto picks Feed for a #fragment item and says it chose', () => {
+test('Automatic is a real option and shows the resolved view as secondary text', () => {
   renderPane({ defaultArticleView: 'auto' });
-  expect(pressed()).toEqual(['Feed']);
-  expect(screen.getByText('Auto')).toBeInTheDocument();
+  expect(pressed()).toEqual(['Auto (Feed)']);
+  expect(screen.getByRole('button', { name: 'Auto (Feed)' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  expect(screen.getByRole('button', { name: 'Feed' })).toHaveAttribute('aria-pressed', 'false');
   expect(screen.getByText('Fixed a bug')).toBeInTheDocument();
 });
 
-test('a manual switch overrides auto and drops the note', () => {
+test('Automatic resolves to Extracted for a feed without a body', () => {
+  renderPane({ defaultArticleView: 'auto' }, null, {
+    url: 'https://example.com/post',
+    contentHtml: null,
+    readableHtml: '<p>Extracted body</p>',
+    readableFetchedAt: '2026-09-26T00:00:00.000Z',
+  });
+  expect(pressed()).toEqual(['Auto (Extracted)']);
+  expect(screen.getByRole('button', { name: 'Extracted' })).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  );
+  expect(screen.getByText('Extracted body')).toBeInTheDocument();
+});
+
+test('a manual switch overrides Automatic and Auto restores it', () => {
   renderPane({ defaultArticleView: 'auto' });
   fireEvent.click(screen.getByRole('button', { name: 'Web' }));
   expect(pressed()).toEqual(['Web']);
-  expect(screen.queryByText('Auto')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Auto' })).toHaveAttribute('aria-pressed', 'false');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Auto' }));
+  expect(pressed()).toEqual(['Auto (Feed)']);
+  expect(screen.getByRole('button', { name: 'Feed' })).toHaveAttribute('aria-pressed', 'false');
+  expect(screen.getByText('Fixed a bug')).toBeInTheDocument();
 });
 
-test('a fixed default or a feed override shows no Auto note', () => {
+test('a fixed default shows no Auto option', () => {
   renderPane({ defaultArticleView: 'simplified' });
   expect(pressed()).toEqual(['Extracted']);
-  expect(screen.queryByText('Auto')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Auto/ })).not.toBeInTheDocument();
 });
 
 // #47: a summary is the article as the feed sends it, not a grey notice.
@@ -308,8 +332,8 @@ test('the star says it keeps a readable copy', () => {
   );
 });
 
-test('a feed override beats an auto default', () => {
+test('a feed override beats an auto default and shows no Auto option', () => {
   renderPane({ defaultArticleView: 'auto' }, 'web');
   expect(pressed()).toEqual(['Web']);
-  expect(screen.queryByText('Auto')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Auto/ })).not.toBeInTheDocument();
 });

@@ -3,6 +3,7 @@ import {
   type ArticleDetail,
   type ArticleEmbeddable,
   type ArticleView,
+  type DefaultArticleView,
   type ReadingSize,
 } from '@rss/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -63,19 +64,31 @@ export function ReadingPane({
   const article = articleQuery.data;
 
   // The view, in priority order: a manual pick on this article, the feed's
-  // override (SPEC-018), the user default. A default of 'auto' resolves per
-  // article from what the feed carries. The manual pick is keyed by article id,
-  // so it lapses on its own when another article opens.
+  // override (SPEC-018), the user default. When that resolves to 'auto', Auto
+  // is a real switch option that chooses Feed or Extracted from what the feed
+  // carries. The manual pick is keyed by article id, so it lapses when another
+  // article opens.
   const [picked, setPicked] = useState<{ articleId: string; view: ArticleView } | null>(null);
   const manual = picked?.articleId === articleId ? picked.view : null;
   const override = feedsData?.items.find((s) => s.feedId === article?.feed.id)?.articleView ?? null;
   const fallback = settings.defaultArticleView;
-  const isAuto = !manual && !override && fallback === 'auto';
-  const view: ArticleView =
-    manual ??
-    override ??
-    (fallback !== 'auto' ? fallback : article ? resolveAutoView(article) : 'readable');
-  const chooseView = (v: ArticleView) => setPicked({ articleId, view: v });
+  const base: DefaultArticleView = override ?? fallback;
+  const autoAvailable = base === 'auto';
+  const resolvedAuto: ArticleView = article ? resolveAutoView(article) : 'readable';
+  const view: ArticleView = manual ?? (base === 'auto' ? resolvedAuto : base);
+  const chosen: DefaultArticleView = manual ?? (base === 'auto' ? 'auto' : base);
+  const viewOptions: readonly DefaultArticleView[] = autoAvailable
+    ? ['auto', ...ARTICLE_VIEWS]
+    : ARTICLE_VIEWS;
+  const chooseView = (v: DefaultArticleView) => {
+    // Picking Auto clears this article's manual override, returning to the
+    // resolved Automatic choice.
+    if (v === 'auto') {
+      setPicked(null);
+      return;
+    }
+    setPicked({ articleId, view: v });
+  };
 
   // Extracted view: lazily extract once, only when never attempted before.
   const needsReadable = view === 'simplified' && !!article && article.readableFetchedAt === null;
@@ -223,31 +236,38 @@ export function ReadingPane({
                 role="group"
                 aria-label="Article view"
               >
-                {ARTICLE_VIEWS.map((v) => (
-                  <button
-                    key={v}
-                    onClick={() => chooseView(v)}
-                    aria-pressed={view === v}
-                    title={VIEW_TITLES[v]}
-                    className={cn(
-                      'inline-flex items-center justify-center rounded px-3 py-1 text-sm pointer-coarse:min-h-[44px]',
-                      view === v
-                        ? 'bg-primary text-primary-foreground'
-                        : 'text-muted-foreground hover:text-foreground',
-                    )}
-                  >
-                    {ARTICLE_VIEW_LABELS[v]}
-                  </button>
-                ))}
+                {viewOptions.map((v) => {
+                  const selected = chosen === v;
+                  return (
+                    <button
+                      key={v}
+                      onClick={() => chooseView(v)}
+                      aria-pressed={selected}
+                      title={
+                        v === 'auto'
+                          ? `Automatic: the reader picks Feed or Extracted from what the feed carries. Currently ${ARTICLE_VIEW_LABELS[view]}.`
+                          : VIEW_TITLES[v]
+                      }
+                      className={cn(
+                        'inline-flex items-center justify-center rounded px-3 py-1 text-sm pointer-coarse:min-h-[44px]',
+                        selected
+                          ? 'bg-primary text-primary-foreground'
+                          : 'text-muted-foreground hover:text-foreground',
+                      )}
+                    >
+                      {v === 'auto' ? 'Auto' : ARTICLE_VIEW_LABELS[v]}
+                      {v === 'auto' && selected && (
+                        <>
+                          {' '}
+                          <span className="text-[11px] font-normal opacity-80">
+                            ({ARTICLE_VIEW_LABELS[view]})
+                          </span>
+                        </>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
-              {isAuto && (
-                <span
-                  className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground"
-                  title="Your default view is Automatic: the reader chose this view for this article. Pick another view to override it."
-                >
-                  Auto
-                </span>
-              )}
             </div>
             {/* ml-auto: still on the right when it wraps to its own row. */}
             <div className="ml-auto flex items-center gap-1">
