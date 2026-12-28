@@ -183,6 +183,12 @@ export interface FilterRuleDto {
   createdAt: string;
 }
 
+/** One-time password reset link created by an admin. */
+export interface PasswordResetLinkDto {
+  link: string;
+  expiresAt: string;
+}
+
 /** Result of "Run on existing articles" after checking one or more batches. */
 export interface ApplyRuleResult {
   matched: number;

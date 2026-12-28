@@ -3,7 +3,8 @@ import type { FastifyInstance, InjectOptions } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { buildApp } from '../app.js';
 import { db } from '../db/index.js';
-import { invites, sessions, users } from '../db/schema.js';
+import { invites, passwordResetTokens, sessions, users } from '../db/schema.js';
+import { hashResetToken } from '../lib/password-reset.js';
 import { loginAs, resetDb, seedAdmin, seedInvite, seedUser } from '../../test/helpers.js';
 
 let app: FastifyInstance;
@@ -32,6 +33,7 @@ const call = (method: InjectOptions['method'], url: string, cookie?: string, pay
 describe('every /api/admin route enforces requireAdmin', () => {
   const routes: [InjectOptions['method'], string][] = [
     ['GET', '/api/admin/users'],
+    ['POST', '/api/admin/users/00000000-0000-0000-0000-000000000000/password-reset'],
     ['GET', '/api/admin/invites'],
     ['POST', '/api/admin/invites'],
     ['GET', '/api/admin/settings'],
@@ -211,6 +213,58 @@ describe('the last active admin cannot be removed', () => {
     expect([200, 204]).toContain(winner);
     expect((await activeAdmins()).length).toBeGreaterThanOrEqual(1);
   });
+});
+
+// --- Password reset links -----------------------------------------------
+
+test('POST /admin/users/:id/password-reset creates a link and stores only its hash', async () => {
+  const admin = await seedAdmin();
+  const target = await seedUser({ role: 'user' });
+  const cookie = await loginAs(admin);
+
+  const res = await call('POST', `/api/admin/users/${target.id}/password-reset`, cookie);
+  expect(res.statusCode).toBe(201);
+  const body = res.json() as { link: string; expiresAt: string };
+  const token = new URL(body.link, 'http://example.test').searchParams.get('token');
+  expect(token).toBeTruthy();
+  expect(new Date(body.expiresAt).getTime()).toBeGreaterThan(Date.now());
+
+  const rows = await db
+    .select()
+    .from(passwordResetTokens)
+    .where(eq(passwordResetTokens.userId, target.id));
+  expect(rows).toHaveLength(1);
+  expect(rows[0]!.tokenHash).toBe(hashResetToken(token!));
+  expect(rows[0]!.tokenHash).not.toBe(token);
+  expect(rows[0]!.usedAt).toBeNull();
+
+  // A new link replaces the previous one for the same user.
+  const second = await call('POST', `/api/admin/users/${target.id}/password-reset`, cookie);
+  expect(second.statusCode).toBe(201);
+  const token2 = new URL(second.json().link, 'http://example.test').searchParams.get('token');
+  expect(token2).not.toBe(token);
+  const after = await db
+    .select()
+    .from(passwordResetTokens)
+    .where(eq(passwordResetTokens.userId, target.id));
+  expect(after).toHaveLength(1);
+  expect(after[0]!.tokenHash).toBe(hashResetToken(token2!));
+});
+
+test('POST /admin/users/:id/password-reset for an unknown or malformed user is 404', async () => {
+  const cookie = await loginAs(await seedAdmin());
+  expect(
+    (
+      await call(
+        'POST',
+        '/api/admin/users/00000000-0000-0000-0000-000000000000/password-reset',
+        cookie,
+      )
+    ).statusCode,
+  ).toBe(404);
+  expect(
+    (await call('POST', '/api/admin/users/not-a-uuid/password-reset', cookie)).statusCode,
+  ).toBe(404);
 });
 
 // --- Invites -------------------------------------------------------------

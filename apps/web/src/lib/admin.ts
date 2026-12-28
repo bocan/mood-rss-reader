@@ -3,6 +3,7 @@ import type {
   AppSettingsDto,
   CreateInviteInput,
   InviteDto,
+  PasswordResetLinkDto,
   UpdateAppSettingsInput,
   UpdateUserInput,
 } from '@rss/shared';
@@ -34,6 +35,17 @@ export function useDeleteUser() {
     mutationFn: (id: string) =>
       api<void>(`/admin/users/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     onSuccess: () => qc.invalidateQueries({ queryKey: USERS_KEY }),
+  });
+}
+
+/** Create a one-time password reset link for a user. */
+export function useCreatePasswordReset() {
+  return useMutation({
+    meta: { errorMessage: 'Could not create the reset link.' },
+    mutationFn: (userId: string) =>
+      api<PasswordResetLinkDto>(`/admin/users/${encodeURIComponent(userId)}/password-reset`, {
+        method: 'POST',
+      }),
   });
 }
 

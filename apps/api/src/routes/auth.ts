@@ -3,6 +3,7 @@ import {
   changePasswordSchema,
   loginSchema,
   registerSchema,
+  resetPasswordSchema,
   updateAccountSchema,
   type PublicUser,
   type RegisterInput,
@@ -11,7 +12,7 @@ import { and, count, eq, isNull, ne, or } from 'drizzle-orm';
 import type { CookieSerializeOptions } from '@fastify/cookie';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { db } from '../db/index.js';
-import { invites, sessions, users } from '../db/schema.js';
+import { invites, passwordResetTokens, sessions, users } from '../db/schema.js';
 import { env, isProd } from '../env.js';
 import { inviteRedeemable, lockUserRoles } from '../lib/admin.js';
 import { getAppSettings, type SettingsReader } from '../lib/app-settings.js';
@@ -23,6 +24,7 @@ import {
   reserveLoginAttempt,
 } from '../lib/login-throttle.js';
 import { hashPassword, verifyPassword } from '../lib/password.js';
+import { hashResetToken } from '../lib/password-reset.js';
 import { createSession, destroySession, resolveSession, SESSION_COOKIE } from '../lib/session.js';
 
 // Thrown when two registrations race for the same single-use invite; the loser's
@@ -71,6 +73,7 @@ export const AUTH_RATE_LIMITS = {
   login: authRateLimit(10, '1 minute'),
   register: authRateLimit(5, '1 hour'),
   changePassword: authRateLimit(5, '15 minutes'),
+  resetPassword: authRateLimit(10, '15 minutes'),
 };
 
 const CHANGE_PASSWORD_RATE_LIMIT = {
@@ -259,6 +262,103 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       clearAccountFailures(user.id);
       await issueSession(reply, user.id);
       return toPublicUser(user);
+    },
+  );
+
+  // Redeem a one-time admin-created password reset link. Consumes all reset
+  // links for the user, replaces the password, signs out every old session,
+  // and issues a fresh session for the user.
+  app.post(
+    '/auth/reset-password',
+    { config: { rateLimit: AUTH_RATE_LIMITS.resetPassword } },
+    async (request, reply) => {
+      const input = resetPasswordSchema.parse(request.body);
+      const tokenHash = hashResetToken(input.token);
+      const now = new Date();
+      const invalidToken = () =>
+        reply.code(400).send({
+          error: 'invalid_reset_token',
+          message: 'This password reset link is invalid or has expired.',
+          statusCode: 400,
+        });
+
+      const [found] = await db
+        .select({
+          userId: passwordResetTokens.userId,
+          usedAt: passwordResetTokens.usedAt,
+          expiresAt: passwordResetTokens.expiresAt,
+          disabledAt: users.disabledAt,
+        })
+        .from(passwordResetTokens)
+        .innerJoin(users, eq(users.id, passwordResetTokens.userId))
+        .where(eq(passwordResetTokens.tokenHash, tokenHash))
+        .limit(1);
+      if (!found || found.usedAt !== null || found.expiresAt.getTime() <= now.getTime()) {
+        return invalidToken();
+      }
+      if (found.disabledAt !== null) {
+        return reply.code(403).send({
+          error: 'account_disabled',
+          message: 'This account is disabled. Ask an instance admin.',
+          statusCode: 403,
+        });
+      }
+
+      const passwordHash = await hashPassword(input.newPassword);
+      const reset = await db.transaction(async (tx) => {
+        const [locked] = await tx
+          .select({
+            userId: passwordResetTokens.userId,
+            usedAt: passwordResetTokens.usedAt,
+            expiresAt: passwordResetTokens.expiresAt,
+            id: users.id,
+            email: users.email,
+            username: users.username,
+            displayName: users.displayName,
+            role: users.role,
+            createdAt: users.createdAt,
+            disabledAt: users.disabledAt,
+          })
+          .from(passwordResetTokens)
+          .innerJoin(users, eq(users.id, passwordResetTokens.userId))
+          .where(eq(passwordResetTokens.tokenHash, tokenHash))
+          .limit(1)
+          .for('update');
+        if (
+          !locked ||
+          locked.usedAt !== null ||
+          locked.expiresAt.getTime() <= Date.now() ||
+          locked.disabledAt !== null
+        ) {
+          return null;
+        }
+
+        const usedAt = new Date();
+        // Consume every reset link for this user, not only this one.
+        await tx
+          .update(passwordResetTokens)
+          .set({ usedAt })
+          .where(
+            and(eq(passwordResetTokens.userId, locked.userId), isNull(passwordResetTokens.usedAt)),
+          );
+        await tx
+          .update(users)
+          .set({ passwordHash, updatedAt: usedAt })
+          .where(eq(users.id, locked.userId));
+        await tx.delete(sessions).where(eq(sessions.userId, locked.userId));
+        return locked;
+      });
+      if (!reset) return invalidToken();
+
+      await issueSession(reply, reset.userId);
+      return {
+        id: reset.id,
+        email: reset.email,
+        username: reset.username,
+        displayName: reset.displayName,
+        role: reset.role,
+        createdAt: reset.createdAt.toISOString(),
+      } satisfies PublicUser;
     },
   );
 

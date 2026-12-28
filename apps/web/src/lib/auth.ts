@@ -4,6 +4,7 @@ import type {
   PublicUser,
   RegisterInput,
   RegistrationMode,
+  ResetPasswordInput,
   UpdateAccountInput,
 } from '@rss/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -66,6 +67,21 @@ export function useRegister() {
     meta: { inlineError: true },
     mutationFn: (input: RegisterInput) =>
       api<PublicUser>('/auth/register', { method: 'POST', body: input }),
+    onSuccess: async (user) => {
+      await clearClientCaches(qc);
+      rememberUser(user);
+      qc.setQueryData(SESSION_KEY, user);
+    },
+  });
+}
+
+/** Redeem an admin-created reset link, then sign in as the reset user. */
+export function useResetPassword() {
+  const qc = useQueryClient();
+  return useMutation({
+    meta: { inlineError: true },
+    mutationFn: (input: ResetPasswordInput) =>
+      api<PublicUser>('/auth/reset-password', { method: 'POST', body: input }),
     onSuccess: async (user) => {
       await clearClientCaches(qc);
       rememberUser(user);

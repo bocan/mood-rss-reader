@@ -4,6 +4,7 @@ import { useSession } from '@/lib/auth';
 import { AdminPage } from '@/routes/AdminPage';
 import { LoginPage } from '@/routes/LoginPage';
 import { ReaderPage } from '@/routes/ReaderPage';
+import { ResetPasswordPage } from '@/routes/ResetPasswordPage';
 import { SettingsPage } from '@/routes/SettingsPage';
 
 export function App() {
@@ -43,6 +44,7 @@ export function App() {
       <Routes>
         <Route path="/login" element={user ? <Navigate to="/" replace /> : <LoginPage />} />
         <Route path="/register" element={user ? <Navigate to="/" replace /> : <LoginPage />} />
+        <Route path="/reset-password" element={<ResetPasswordPage />} />
         <Route path="/" element={user ? <ReaderPage /> : <Navigate to="/login" replace />} />
         <Route
           path="/settings"

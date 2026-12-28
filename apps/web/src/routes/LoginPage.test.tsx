@@ -105,6 +105,14 @@ describe('LoginPage register link and password rule', () => {
     expect(screen.getByLabelText('Password')).not.toHaveAttribute('minlength');
   });
 
+  test('login explains how to recover a forgotten password', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ mode: 'open' }));
+    renderAt('/login');
+    expect(
+      await screen.findByText('Forgot your password? Ask an instance admin for a reset link.'),
+    ).toBeInTheDocument();
+  });
+
   test('the setup token field appears when first-admin setup requires it', async () => {
     fetchMock.mockResolvedValue(jsonResponse({ mode: 'open', setupTokenRequired: true }));
     renderAt('/register');

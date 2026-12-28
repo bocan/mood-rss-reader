@@ -5,13 +5,23 @@ import {
   type AdminUser,
   type AppSettingsDto,
   type InviteDto,
+  type PasswordResetLinkDto,
 } from '@rss/shared';
 import { and, count, desc, eq, inArray, isNull, notExists, sql } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { db } from '../db/index.js';
-import { appSettings, feeds, invites, sessions, subscriptions, users } from '../db/schema.js';
+import {
+  appSettings,
+  feeds,
+  invites,
+  passwordResetTokens,
+  sessions,
+  subscriptions,
+  users,
+} from '../db/schema.js';
 import { isLastAdminRemoval, lockUserRoles, newInviteToken } from '../lib/admin.js';
 import { getAppSettings } from '../lib/app-settings.js';
+import { hashResetToken, newResetToken, PASSWORD_RESET_TTL_MS } from '../lib/password-reset.js';
 
 // Sentinel errors thrown inside transactions and mapped to HTTP responses.
 class NotFoundError extends Error {}
@@ -160,6 +170,41 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
       return mapAdminError(err, reply);
     }
   });
+
+  // --- Password reset links ----------------------------------------------
+
+  app.post<{ Params: { id: string } }>(
+    '/admin/users/:id/password-reset',
+    admin,
+    async (request, reply) => {
+      const { id } = request.params;
+      if (!UUID_RE.test(id)) return reply.code(404).send(userNotFound);
+      const [target] = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.id, id))
+        .limit(1);
+      if (!target) return reply.code(404).send(userNotFound);
+
+      const token = newResetToken();
+      const expiresAt = new Date(Date.now() + PASSWORD_RESET_TTL_MS);
+      await db.transaction(async (tx) => {
+        // Only the newest reset link for a user stays valid.
+        await tx.delete(passwordResetTokens).where(eq(passwordResetTokens.userId, id));
+        await tx.insert(passwordResetTokens).values({
+          tokenHash: hashResetToken(token),
+          userId: id,
+          createdByUserId: request.user!.id,
+          expiresAt,
+        });
+      });
+      const dto: PasswordResetLinkDto = {
+        link: `/reset-password?token=${token}`,
+        expiresAt: expiresAt.toISOString(),
+      };
+      return reply.code(201).send(dto);
+    },
+  );
 
   // --- Invites -----------------------------------------------------------
 
