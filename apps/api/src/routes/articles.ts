@@ -4,6 +4,7 @@ import {
   markUnreadSchema,
   newArticleCountQuerySchema,
   readableQuerySchema,
+  SEARCH_RESULT_CAP,
   updateArticleStateSchema,
   type ArticleEmbeddable,
   type MarkReadResult,
@@ -150,10 +151,6 @@ async function loadArticleDetail(userId: string, id: string) {
 
 const notFound = { error: 'NotFound', message: 'Article not found', statusCode: 404 } as const;
 const badCursor = { error: 'Bad Request', message: 'Invalid cursor', statusCode: 400 } as const;
-
-// Rank-ordered keyset re-scans the match set per page, so cap total search
-// depth (10 pages at the default limit of 50).
-const SEARCH_RESULT_CAP = 500;
 
 /**
  * The WHERE clauses for an article list scope: which feeds, and the read,
@@ -321,17 +318,25 @@ export async function articleRoutes(app: FastifyInstance): Promise<void> {
     const last = kept.at(-1);
 
     let nextCursor: string | null = null;
+    let capped = false;
     if (isSearch) {
       const seen = (searchCursor?.n ?? 0) + kept.length;
       if (hasMore && last && seen < SEARCH_RESULT_CAP) {
         nextCursor = encodeSearchCursor(Number(last.rank ?? 0), last.id, seen);
+      } else if (hasMore && seen >= SEARCH_RESULT_CAP) {
+        capped = true;
       }
     } else if (hasMore && last) {
       nextCursor = encodeCursor(last.sortTs, last.id);
     }
 
     const items = kept.map(({ sortTs, rank, ...rest }) => rest);
-    return { items, nextCursor, asOf } satisfies Paginated<(typeof items)[number]>;
+    return {
+      items,
+      nextCursor,
+      asOf,
+      ...(isSearch ? { capped } : {}),
+    } satisfies Paginated<(typeof items)[number]>;
   });
 
   // How many articles joined a list since it was loaded (#30): same scope as

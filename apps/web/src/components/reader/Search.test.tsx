@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { describe, expect, test, vi } from 'vitest';
 import { SearchField, SearchScope } from './Search';
@@ -88,5 +88,16 @@ describe('SearchScope', () => {
     render(<SearchScope {...base} onClear={onClear} />);
     fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
     expect(onClear).toHaveBeenCalled();
+  });
+
+  test('Search tips explains the syntax and relevance order', async () => {
+    render(<SearchScope {...base} />);
+    const trigger = screen.getByRole('button', { name: 'Search tips' });
+    act(() => trigger.focus());
+    fireEvent.click(trigger);
+    expect(await screen.findByText('"exact phrase"')).toBeInTheDocument();
+    expect(screen.getByText('-word')).toBeInTheDocument();
+    expect(screen.getByText('word OR other')).toBeInTheDocument();
+    expect(screen.getByText(/sorted by relevance/)).toBeInTheDocument();
   });
 });

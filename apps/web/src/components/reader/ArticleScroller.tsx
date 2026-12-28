@@ -1,3 +1,4 @@
+import { SEARCH_RESULT_CAP } from '@rss/shared';
 import { ArrowUp } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
@@ -81,7 +82,11 @@ export function ArticleScroller({
         <div className="p-3 text-center text-xs text-muted-foreground">Loading more…</div>
       )}
       {!hasNextPage && items.length > 0 && (
-        <div className="p-3 text-center text-xs text-muted-foreground">End of list</div>
+        <div className="p-3 text-center text-xs text-muted-foreground">
+          {surface.capped
+            ? `Showing the first ${SEARCH_RESULT_CAP} results. Narrow your search to see more.`
+            : 'End of list'}
+        </div>
       )}
       <div ref={surface.sentinelRef} className="h-px" />
     </div>

@@ -239,6 +239,11 @@ export interface Paginated<T> {
    * arrived after the list was loaded.
    */
   asOf?: string;
+  /**
+   * True on a search response when more matches exist but the server stopped
+   * at SEARCH_RESULT_CAP. Absent on non-search lists.
+   */
+  capped?: boolean;
 }
 
 /** Standard API error body. */

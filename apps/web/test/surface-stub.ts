@@ -15,6 +15,7 @@ export function surfaceStub(over: Partial<ArticleSurface> = {}): ArticleSurface 
     showNew: vi.fn(),
     hasNextPage: false,
     isFetchingNextPage: false,
+    capped: false,
     focusedId: null,
     setFocusedId: vi.fn(),
     focusNext: vi.fn(),

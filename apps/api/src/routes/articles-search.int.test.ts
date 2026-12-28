@@ -63,6 +63,7 @@ async function corpus() {
 test('title matches rank above body-only matches', async () => {
   const { cookie } = await corpus();
   const res = await search(cookie, 'quantum');
+  expect(res.capped).toBe(false);
   expect(res.items.length).toBe(3);
   expect(titles(res)[0]).toBe('Quantum computing breakthrough'); // weight A wins
   const order = titles(res);
@@ -154,12 +155,14 @@ test('search paginates with disjoint ordered pages and stops at the result cap',
   const seen: string[] = [];
   let cursor: string | null = null;
   let pages = 0;
+  let lastPage: { capped?: boolean; nextCursor: string | null } | undefined;
   do {
     const page = await search(
       cookie,
       'widget',
       `&limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
     );
+    lastPage = page;
     seen.push(...page.items.map((i: { id: string }) => i.id));
     cursor = page.nextCursor;
     pages++;
@@ -168,6 +171,7 @@ test('search paginates with disjoint ordered pages and stops at the result cap',
   expect(seen.length).toBe(500); // SEARCH_RESULT_CAP, not all 550
   expect(new Set(seen).size).toBe(500); // disjoint pages, no duplicates
   expect(cursor).toBeNull(); // terminated at the cap
+  expect(lastPage?.capped).toBe(true);
 });
 
 test('a tampered search cursor cannot reset the seen count', async () => {
