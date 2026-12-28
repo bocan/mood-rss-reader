@@ -74,7 +74,7 @@ export async function extractReadableHtml(url: string): Promise<string | null> {
     });
 
     if (res.statusCode >= 400) return null;
-    const contentType = String(res.headers['content-type'] ?? '');
+    const contentType = String(res.headers['content-type'] ?? '').toLowerCase();
     if (!contentType.includes('html')) return null;
 
     const { document } = parseHTML(res.body);

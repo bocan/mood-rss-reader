@@ -98,6 +98,12 @@ describe('extractReadableHtml', () => {
     expect(out).toContain('https://new.example/blog/next-post');
   });
 
+  test('accepts an uppercase HTML content type', async () => {
+    const url = 'https://site.example/post';
+    responses.set(url, { headers: { 'content-type': 'TEXT/HTML; charset=utf-8' }, body: ARTICLE });
+    expect(await extractReadableHtml(url)).toContain('First.');
+  });
+
   test('returns null for content-free boilerplate', async () => {
     const url = 'https://site.example/empty';
     responses.set(url, { headers: { 'content-type': 'text/html' }, body: BOILERPLATE });

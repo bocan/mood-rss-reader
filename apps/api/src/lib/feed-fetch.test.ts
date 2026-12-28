@@ -797,6 +797,16 @@ describe('resolveFavicon', () => {
 });
 
 describe('fetchAndParseFeed', () => {
+  test('treats an unfollowed 3xx response as an error', async () => {
+    const url = 'https://site.example/redirected-feed';
+    responses.set(url, {
+      statusCode: 302,
+      headers: { location: 'https://other.example/feed.xml' },
+      body: RSS('Not parsed'),
+    });
+    await expect(fetchAndParseFeed(url)).rejects.toThrow('HTTP 302');
+  });
+
   test('reports not-modified on a 304 response', async () => {
     const url = 'https://site.example/feed';
     responses.set(url, { statusCode: 304 });
