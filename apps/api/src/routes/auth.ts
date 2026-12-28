@@ -24,7 +24,7 @@ import {
   reserveLoginAttempt,
 } from '../lib/login-throttle.js';
 import { hashPassword, verifyPassword } from '../lib/password.js';
-import { hashPasswordResetToken } from '../lib/password-reset.js';
+import { hashResetToken } from '../lib/password-reset.js';
 import { createSession, destroySession, resolveSession, SESSION_COOKIE } from '../lib/session.js';
 
 // Thrown when two registrations race for the same single-use invite; the loser's
@@ -273,7 +273,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     { config: { rateLimit: AUTH_RATE_LIMITS.resetPassword } },
     async (request, reply) => {
       const input = resetPasswordSchema.parse(request.body);
-      const tokenHash = hashPasswordResetToken(input.token);
+      const tokenHash = hashResetToken(input.token);
       const now = new Date();
       const invalidToken = () =>
         reply.code(400).send({

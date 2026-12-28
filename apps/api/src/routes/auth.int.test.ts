@@ -8,7 +8,7 @@ import { db } from '../db/index.js';
 import { appSettings, invites, passwordResetTokens, users } from '../db/schema.js';
 import { env } from '../env.js';
 import { resetLoginThrottle } from '../lib/login-throttle.js';
-import { hashPasswordResetToken } from '../lib/password-reset.js';
+import { hashResetToken } from '../lib/password-reset.js';
 import { loginAs, resetDb, seedAdmin, seedInvite, seedUser } from '../../test/helpers.js';
 
 let app: FastifyInstance;
@@ -476,7 +476,7 @@ async function seedResetToken(
 ) {
   const token = randomBytes(24).toString('base64url');
   await db.insert(passwordResetTokens).values({
-    tokenHash: hashPasswordResetToken(token),
+    tokenHash: hashResetToken(token),
     userId,
     createdByUserId: userId,
     expiresAt: new Date(Date.now() + 60 * 60 * 1000),

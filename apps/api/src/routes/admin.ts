@@ -21,11 +21,7 @@ import {
 } from '../db/schema.js';
 import { isLastAdminRemoval, lockUserRoles, newInviteToken } from '../lib/admin.js';
 import { getAppSettings } from '../lib/app-settings.js';
-import {
-  hashPasswordResetToken,
-  newPasswordResetToken,
-  PASSWORD_RESET_TTL_MS,
-} from '../lib/password-reset.js';
+import { hashResetToken, newResetToken, PASSWORD_RESET_TTL_MS } from '../lib/password-reset.js';
 
 // Sentinel errors thrown inside transactions and mapped to HTTP responses.
 class NotFoundError extends Error {}
@@ -190,13 +186,13 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
         .limit(1);
       if (!target) return reply.code(404).send(userNotFound);
 
-      const token = newPasswordResetToken();
+      const token = newResetToken();
       const expiresAt = new Date(Date.now() + PASSWORD_RESET_TTL_MS);
       await db.transaction(async (tx) => {
         // Only the newest reset link for a user stays valid.
         await tx.delete(passwordResetTokens).where(eq(passwordResetTokens.userId, id));
         await tx.insert(passwordResetTokens).values({
-          tokenHash: hashPasswordResetToken(token),
+          tokenHash: hashResetToken(token),
           userId: id,
           createdByUserId: request.user!.id,
           expiresAt,

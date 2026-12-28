@@ -1,6 +1,6 @@
 import { client } from '../db/index.js';
 import { env } from '../env.js';
-import { deleteExpiredPasswordResetTokens } from '../lib/password-reset.js';
+import { deleteExpiredResetTokens } from '../lib/password-reset.js';
 import { deleteExpiredSessions } from '../lib/session.js';
 import { reapOrphanFeeds } from './orphans.js';
 import { pollDueFeeds, renewDueWebSubLeases } from './poll.js';
@@ -40,7 +40,7 @@ async function tick(): Promise<void> {
     if (expired > 0) {
       console.log(`[worker] deleted ${expired} expired session(s)`);
     }
-    const expiredResets = await deleteExpiredPasswordResetTokens();
+    const expiredResets = await deleteExpiredResetTokens();
     if (expiredResets > 0) {
       console.log(`[worker] deleted ${expiredResets} expired password reset link(s)`);
     }

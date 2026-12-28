@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest'
 import { buildApp } from '../app.js';
 import { db } from '../db/index.js';
 import { invites, passwordResetTokens, sessions, users } from '../db/schema.js';
-import { hashPasswordResetToken } from '../lib/password-reset.js';
+import { hashResetToken } from '../lib/password-reset.js';
 import { loginAs, resetDb, seedAdmin, seedInvite, seedUser } from '../../test/helpers.js';
 
 let app: FastifyInstance;
@@ -234,7 +234,7 @@ test('POST /admin/users/:id/password-reset creates a link and stores only its ha
     .from(passwordResetTokens)
     .where(eq(passwordResetTokens.userId, target.id));
   expect(rows).toHaveLength(1);
-  expect(rows[0]!.tokenHash).toBe(hashPasswordResetToken(token!));
+  expect(rows[0]!.tokenHash).toBe(hashResetToken(token!));
   expect(rows[0]!.tokenHash).not.toBe(token);
   expect(rows[0]!.usedAt).toBeNull();
 
@@ -248,7 +248,7 @@ test('POST /admin/users/:id/password-reset creates a link and stores only its ha
     .from(passwordResetTokens)
     .where(eq(passwordResetTokens.userId, target.id));
   expect(after).toHaveLength(1);
-  expect(after[0]!.tokenHash).toBe(hashPasswordResetToken(token2!));
+  expect(after[0]!.tokenHash).toBe(hashResetToken(token2!));
 });
 
 test('POST /admin/users/:id/password-reset for an unknown or malformed user is 404', async () => {
