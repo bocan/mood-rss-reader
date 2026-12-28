@@ -27,3 +27,16 @@ test('concurrent embeddable checks of one URL share one request', async () => {
   ]);
   expect(publicFetchHeaders).toHaveBeenCalledTimes(1);
 });
+
+test('checks frame-ancestors self against the final URL after redirects', async () => {
+  publicFetchHeaders.mockReset();
+  publicFetchHeaders.mockResolvedValue({
+    statusCode: 200,
+    headers: { 'content-security-policy': "frame-ancestors 'self'" },
+    finalUrl: 'https://reader.example/page',
+  });
+
+  await expect(
+    checkEmbeddable('https://old.example/page', 'https://reader.example'),
+  ).resolves.toEqual({ embeddable: true, reason: null });
+});

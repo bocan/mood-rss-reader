@@ -7,6 +7,7 @@ import {
   CONNECT_ATTEMPT_TIMEOUT_MS,
   createGuardedConnector,
   dispatcher,
+  finalResponseUrl,
   publicRequest,
 } from './http-dispatcher.js';
 import { SsrfBlockedError } from './public-fetch.js';
@@ -95,6 +96,7 @@ describe('redirects', () => {
       const res = await request(`${origin}/old`, { dispatcher: probe });
       expect(res.statusCode).toBe(200);
       expect(await res.body.text()).toBe('ok /new');
+      expect(finalResponseUrl(`${origin}/old`, res)).toBe(`${origin}/new`);
     } finally {
       await probe.close();
     }
@@ -112,6 +114,25 @@ describe('redirects', () => {
     } finally {
       await probe.close();
     }
+  });
+});
+
+describe('finalResponseUrl', () => {
+  test('uses the last URL in redirect history', () => {
+    expect(
+      finalResponseUrl('https://old.example/a', {
+        context: {
+          history: [new URL('https://old.example/a'), new URL('https://new.example/b')],
+        },
+      }),
+    ).toBe('https://new.example/b');
+  });
+
+  test('falls back to the requested URL without redirect history', () => {
+    expect(finalResponseUrl('https://old.example/a', {})).toBe('https://old.example/a');
+    expect(finalResponseUrl('https://old.example/a', { context: { history: [] } })).toBe(
+      'https://old.example/a',
+    );
   });
 });
 

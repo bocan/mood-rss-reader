@@ -74,6 +74,8 @@ export interface PublicFetchTextOptions extends PublicFetchRequestOptions {
 export interface PublicFetchResponse {
   statusCode: number;
   headers: IncomingHttpHeaders;
+  /** URL of the final response after following redirects. */
+  finalUrl: string;
 }
 
 export interface PublicTextResponse extends PublicFetchResponse {
@@ -144,6 +146,26 @@ function firstHeader(value: string | string[] | undefined): string | undefined {
 }
 
 /**
+ * The final URL after redirects. The redirect interceptor records each hop in
+ * `context.history`; the last entry is the URL that supplied the response.
+ */
+export function finalResponseUrl(requestedUrl: string, response: { context?: unknown }): string {
+  const history = (response.context as { history?: unknown } | undefined)?.history;
+  if (!Array.isArray(history)) return requestedUrl;
+  for (let i = history.length - 1; i >= 0; i--) {
+    const entry = history[i];
+    const candidate = entry instanceof URL ? entry.href : typeof entry === 'string' ? entry : null;
+    if (!candidate) continue;
+    try {
+      return new URL(candidate).href;
+    } catch {
+      // Ignore malformed history entries and keep looking back.
+    }
+  }
+  return requestedUrl;
+}
+
+/**
  * Run one operation under a wall-clock deadline. undici's bodyTimeout only
  * limits the gap between body chunks, so a server that trickles bytes can hold
  * a request open forever without this. Aborting the signal cancels the request
@@ -184,8 +206,9 @@ export async function publicFetchHeaders(
       bodyTimeout: opts.bodyTimeout,
       signal,
     });
+    const finalUrl = finalResponseUrl(url, res);
     res.body.destroy();
-    return { statusCode: res.statusCode, headers: res.headers };
+    return { statusCode: res.statusCode, headers: res.headers, finalUrl };
   });
 }
 
@@ -239,6 +262,7 @@ export async function publicFetchText(
       statusCode: res.statusCode,
       headers: res.headers,
       body: Buffer.concat(chunks).toString('utf8'),
+      finalUrl: finalResponseUrl(url, res),
     };
   });
 }

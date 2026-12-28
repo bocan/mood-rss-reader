@@ -4,6 +4,8 @@ interface RespSpec {
   statusCode?: number;
   headers?: Record<string, string>;
   body?: string;
+  /** Simulate a redirect whose final response came from this URL. */
+  finalUrl?: string;
 }
 const responses = vi.hoisted(() => new Map<string, RespSpec>());
 
@@ -21,6 +23,7 @@ vi.mock('undici', () => ({
     return {
       statusCode: r.statusCode ?? 200,
       headers: r.headers ?? { 'content-type': 'text/html' },
+      context: r.finalUrl ? { history: [new URL(url), new URL(r.finalUrl)] } : undefined,
       body: {
         async *[Symbol.asyncIterator]() {
           yield Buffer.from(r.body ?? '', 'utf8');
@@ -74,6 +77,25 @@ describe('extractReadableHtml', () => {
     expect(out).toContain('First.');
     expect(out).not.toContain('<script');
     expect(out).not.toContain("alert('xss')");
+  });
+
+  test('resolves relative links against the final URL after redirects', async () => {
+    const url = 'https://old.example/post';
+    const finalUrl = 'https://new.example/blog/post';
+    const body = ARTICLE.replace(
+      '<h1>The Main Headline</h1>',
+      '<h1>The Main Headline</h1><p><img src="pics/photo.jpg" alt="Photo"> ' +
+        '<a href="next-post">Next post</a></p>',
+    );
+    responses.set(url, {
+      headers: { 'content-type': 'text/html; charset=utf-8' },
+      body,
+      finalUrl,
+    });
+
+    const out = await extractReadableHtml(url);
+    expect(out).toContain('https://new.example/blog/pics/photo.jpg');
+    expect(out).toContain('https://new.example/blog/next-post');
   });
 
   test('returns null for content-free boilerplate', async () => {
