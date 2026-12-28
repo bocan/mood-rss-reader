@@ -5,8 +5,8 @@ import { RULE_ACTIONS, RULE_FIELDS } from '../types.js';
 export const MAX_SAVED_SEARCHES = 50;
 /** Most filter rules one user may have (SPEC-025). */
 export const MAX_FILTER_RULES = 100;
-/** "Run on existing articles" looks at this many newest in-scope articles. */
-export const RULE_APPLY_LIMIT = 5000;
+/** "Run on existing articles" checks this many in-scope articles per batch. */
+export const RULE_APPLY_BATCH_SIZE = 5000;
 
 /** POST /searches body: a name, the query, and the scope at save time. */
 export const createSavedSearchSchema = z.object({

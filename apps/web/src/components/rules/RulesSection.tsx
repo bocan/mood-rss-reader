@@ -130,8 +130,12 @@ function RuleItem({
           disabled={apply.isPending}
           onClick={() =>
             apply.mutate(rule.id, {
-              onSuccess: ({ matched }) =>
-                notify.success(`Matched ${matched} ${matched === 1 ? 'article' : 'articles'}.`),
+              onSuccess: ({ matched, checked, truncated }) =>
+                notify.success(
+                  truncated
+                    ? `Matched ${matched} ${matched === 1 ? 'article' : 'articles'} in ${checked} checked. Older articles were not checked.`
+                    : `Matched ${matched} ${matched === 1 ? 'article' : 'articles'}.`,
+                ),
             })
           }
         >

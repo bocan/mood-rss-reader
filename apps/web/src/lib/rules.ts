@@ -1,4 +1,4 @@
-import type { CreateRuleInput, FilterRuleDto, UpdateRuleInput } from '@rss/shared';
+import type { ApplyRuleResult, CreateRuleInput, FilterRuleDto, UpdateRuleInput } from '@rss/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './api';
 
@@ -68,7 +68,7 @@ export function useApplyRule() {
   return useMutation({
     meta: { errorMessage: 'Could not run the rule.' },
     mutationFn: (id: string) =>
-      api<{ matched: number }>(`/rules/${encodeURIComponent(id)}/apply`, { method: 'POST' }),
+      api<ApplyRuleResult>(`/rules/${encodeURIComponent(id)}/apply`, { method: 'POST' }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['articles'] });
       qc.invalidateQueries({ queryKey: ['counts'] });

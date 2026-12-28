@@ -1,6 +1,7 @@
 import {
   FIREHOSE_EXPIRY_DAYS,
-  RULE_APPLY_LIMIT,
+  RULE_APPLY_BATCH_SIZE,
+  type ApplyRuleResult,
   type FilterRuleDto,
   type RuleAction,
   type RuleField,
@@ -180,58 +181,95 @@ const FIELD_SQL: Record<RuleField, ReturnType<typeof sql>> = {
 };
 
 /**
- * Run one rule over EXISTING articles ("Run on existing articles"): the
- * newest RULE_APPLY_LIMIT articles, by the list's sort key, from the rule's
- * scope intersected with the user's CURRENT subscriptions, so an "all feeds"
+ * Run one rule over EXISTING articles ("Run on existing articles"): every
+ * in-scope article, in batches of RULE_APPLY_BATCH_SIZE by the list's sort
+ * key, intersected with the user's CURRENT subscriptions, so an "all feeds"
  * rule never touches a feed the user left. `onlyFeedId` narrows it further
  * (used after a new subscription). Set-based; the phrase is an escaped,
- * bound ILIKE pattern. Returns how many articles matched. Idempotent: a
- * second run finds the same articles and changes nothing.
+ * bound ILIKE pattern. Idempotent: a second run finds the same articles and
+ * changes nothing. If a batch fails, the result reports the counts so far and
+ * `truncated: true`.
  */
 export async function applyRuleToExisting(
   rule: Pick<FilterRuleDto, 'feedId' | 'field' | 'phrase' | 'action'>,
   userId: string,
   onlyFeedId?: string,
-): Promise<number> {
+): Promise<ApplyRuleResult> {
   const read = rule.action === 'markRead';
   const feedClause = rule.feedId ? sql`and a.feed_id = ${rule.feedId}::uuid` : sql``;
   const onlyClause = onlyFeedId ? sql`and a.feed_id = ${onlyFeedId}::uuid` : sql``;
-  // A new row for an expired firehose item starts read, as the user sees it
-  // (pastFirehoseExpiry): a star rule must not turn old Skim items unread. An
-  // existing row keeps its own read flag, and only the rule's read is added.
-  const rows = await db.execute<{ count: number }>(sql`
-    with scope as (
-      select a.id,
-        s.attention = 'firehose'
-          and ${pastFirehoseExpiry(sql`coalesce(a.published_at, a.fetched_at)`)} as expired
-      from articles a
-      join subscriptions s on s.feed_id = a.feed_id and s.user_id = ${userId}::uuid
-      where true ${feedClause} ${onlyClause}
-      order by coalesce(a.published_at, a.fetched_at) desc, a.id desc
-      limit ${RULE_APPLY_LIMIT}
-    ),
-    matched as (
-      select a.id, scope.expired
-      from articles a
-      join scope on scope.id = a.id
-      where ${FIELD_SQL[rule.field]} ilike ${likePattern(rule.phrase)} escape '\\'
-    ),
-    written as (
-      insert into article_states (user_id, article_id, read, starred, read_at, starred_at)
-      select ${userId}::uuid, m.id, ${read}::boolean or m.expired, ${!read}::boolean,
-        case when ${read}::boolean or m.expired then now() end,
-        ${read ? sql`null` : sql`now()`}
-      from matched m
-      on conflict (user_id, article_id) do update
-        set read = article_states.read or ${read}::boolean,
-            starred = article_states.starred or excluded.starred,
-            read_at = coalesce(article_states.read_at, ${read ? sql`now()` : sql`null`}),
-            starred_at = coalesce(article_states.starred_at, excluded.starred_at)
-      returning 1
-    )
-    select (select count(*) from matched)::int as count
-  `);
-  return rows[0]?.count ?? 0;
+  let matched = 0;
+  let checked = 0;
+  let before: { ts: string; id: string } | undefined;
+
+  try {
+    for (;;) {
+      const cursorClause = before
+        ? sql`and (coalesce(a.published_at, a.fetched_at), a.id) < (${before.ts}::timestamptz, ${before.id}::uuid)`
+        : sql``;
+      // A new row for an expired firehose item starts read, as the user sees it
+      // (pastFirehoseExpiry): a star rule must not turn old Skim items unread. An
+      // existing row keeps its own read flag, and only the rule's read is added.
+      const rows = await db.execute<{
+        matched: number;
+        checked: number;
+        last_ts: string | null;
+        last_id: string | null;
+      }>(sql`
+        with scope as (
+          select a.id,
+            coalesce(a.published_at, a.fetched_at) as sort_ts,
+            s.attention = 'firehose'
+              and ${pastFirehoseExpiry(sql`coalesce(a.published_at, a.fetched_at)`)} as expired
+          from articles a
+          join subscriptions s on s.feed_id = a.feed_id and s.user_id = ${userId}::uuid
+          where true ${feedClause} ${onlyClause} ${cursorClause}
+          order by coalesce(a.published_at, a.fetched_at) desc, a.id desc
+          limit ${RULE_APPLY_BATCH_SIZE}
+        ),
+        matched as (
+          select a.id, scope.expired
+          from articles a
+          join scope on scope.id = a.id
+          where ${FIELD_SQL[rule.field]} ilike ${likePattern(rule.phrase)} escape '\\'
+        ),
+        written as (
+          insert into article_states (user_id, article_id, read, starred, read_at, starred_at)
+          select ${userId}::uuid, m.id, ${read}::boolean or m.expired, ${!read}::boolean,
+            case when ${read}::boolean or m.expired then now() end,
+            ${read ? sql`null` : sql`now()`}
+          from matched m
+          on conflict (user_id, article_id) do update
+            set read = article_states.read or ${read}::boolean,
+                starred = article_states.starred or excluded.starred,
+                read_at = coalesce(article_states.read_at, ${read ? sql`now()` : sql`null`}),
+                starred_at = coalesce(article_states.starred_at, excluded.starred_at)
+          returning 1
+        ),
+        last_row as (
+          select sort_ts, id from scope
+          order by sort_ts asc, id asc
+          limit 1
+        )
+        select
+          (select count(*) from matched)::int as matched,
+          (select count(*) from scope)::int as checked,
+          (select sort_ts::text from last_row) as last_ts,
+          (select id::text from last_row) as last_id
+      `);
+      const batch = rows[0];
+      if (!batch) break;
+      matched += batch.matched;
+      checked += batch.checked;
+      if (batch.checked < RULE_APPLY_BATCH_SIZE) break;
+      if (!batch.last_ts || !batch.last_id) break;
+      before = { ts: batch.last_ts, id: batch.last_id };
+    }
+  } catch (err) {
+    console.error('[rules] could not finish applying rule', err);
+    return { matched, checked, truncated: true };
+  }
+  return { matched, checked, truncated: false };
 }
 
 /**

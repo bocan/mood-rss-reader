@@ -122,6 +122,21 @@ test('"Run on existing articles" says how many matched', async () => {
   expect(calls('POST')).toEqual([{ url: '/api/rules/r1/apply', body: undefined }]);
 });
 
+test('a truncated apply result warns that older articles were not checked', async () => {
+  fetchMock.mockImplementation(async (url: string) => {
+    if (String(url).endsWith('/apply')) {
+      return ok(200, { matched: 4, checked: 5000, truncated: true });
+    }
+    if ((String(url).split('/')[2] ?? '') === 'rules') return ok(200, { items: server });
+    return ok(200, { items: [] });
+  });
+  renderSection([rule()]);
+  fireEvent.click(screen.getByRole('button', { name: 'Run on existing articles' }));
+  expect(
+    await screen.findByText('Matched 4 articles in 5000 checked. Older articles were not checked.'),
+  ).toBeInTheDocument();
+});
+
 test('Delete asks first', async () => {
   const confirmMock = vi.fn(() => true);
   vi.stubGlobal('confirm', confirmMock);

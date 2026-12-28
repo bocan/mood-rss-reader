@@ -124,8 +124,12 @@ test('"Run on existing articles" says how many matched, and a second run changes
   const { id } = (await call('POST', '/api/rules', cookie, rule)).json();
 
   const first = await call('POST', `/api/rules/${id}/apply`, cookie);
-  expect(first.json()).toEqual({ matched: 1 });
-  expect((await call('POST', `/api/rules/${id}/apply`, cookie)).json()).toEqual({ matched: 1 });
+  expect(first.json()).toEqual({ matched: 1, checked: 2, truncated: false });
+  expect((await call('POST', `/api/rules/${id}/apply`, cookie)).json()).toEqual({
+    matched: 1,
+    checked: 2,
+    truncated: false,
+  });
   const states = await db.select().from(articleStates).where(eq(articleStates.userId, user.id));
   expect(states).toHaveLength(1);
   expect(states[0]).toMatchObject({ read: true, starred: false });
