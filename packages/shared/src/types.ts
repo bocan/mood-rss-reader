@@ -183,6 +183,14 @@ export interface FilterRuleDto {
   createdAt: string;
 }
 
+/** Result of "Run on existing articles" after checking one or more batches. */
+export interface ApplyRuleResult {
+  matched: number;
+  checked: number;
+  /** True only when a batch failed before older articles could be checked. */
+  truncated: boolean;
+}
+
 /** Public user shape (never includes password hash). */
 export interface PublicUser {
   id: string;

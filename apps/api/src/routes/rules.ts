@@ -126,14 +126,14 @@ export async function ruleRoutes(app: FastifyInstance): Promise<void> {
     return reply.code(204).send();
   });
 
-  // "Run on existing articles": one rule over the newest in-scope articles.
-  // It runs even when the rule is disabled: the user pressed the button.
+  // "Run on existing articles": one rule over every in-scope article, in
+  // batches until the scope is done. It runs even when the rule is disabled:
+  // the user pressed the button.
   app.post('/rules/:id/apply', auth, async (request, reply) => {
     const { id } = request.params as { id: string };
     const userId = request.user!.id;
     const rule = await loadOwn(id, userId);
     if (!rule) return reply.code(404).send(notFound);
-    const matched = await applyRuleToExisting(toDto(rule), userId);
-    return { matched };
+    return applyRuleToExisting(toDto(rule), userId);
   });
 }

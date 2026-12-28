@@ -1,4 +1,4 @@
-import { RULE_APPLY_LIMIT } from '@rss/shared';
+import { RULE_APPLY_BATCH_SIZE } from '@rss/shared';
 import { and, eq } from 'drizzle-orm';
 import { beforeEach, expect, test, vi } from 'vitest';
 
@@ -276,8 +276,8 @@ test('apply matches existing articles, counts them, and is idempotent', async ()
     action: 'markRead' as const,
   };
 
-  expect(await applyRuleToExisting(rule, user.id)).toBe(2);
-  expect(await applyRuleToExisting(rule, user.id)).toBe(2);
+  expect((await applyRuleToExisting(rule, user.id)).matched).toBe(2);
+  expect((await applyRuleToExisting(rule, user.id)).matched).toBe(2);
   const states = await db.select().from(articleStates).where(eq(articleStates.userId, user.id));
   expect(states).toHaveLength(2);
   expect(states.every((s) => s.read && !s.starred)).toBe(true);
@@ -345,8 +345,9 @@ test('apply is literal in SQL too: % and _ match only themselves', async () => {
   await seedArticle(feed.id, { title: 'snakeXcase tips' });
   await seedArticle(feed.id, { title: 'Save 50% now' });
   await seedArticle(feed.id, { title: 'Save 500 now' });
-  const run = (phrase: string) =>
-    applyRuleToExisting({ feedId: null, field: 'title', phrase, action: 'star' }, user.id);
+  const run = async (phrase: string) =>
+    (await applyRuleToExisting({ feedId: null, field: 'title', phrase, action: 'star' }, user.id))
+      .matched;
 
   expect(await run('snake_case')).toBe(1);
   expect(await run('50%')).toBe(1);
@@ -363,42 +364,50 @@ test("apply touches only feeds the user still follows, and the rule's own feed",
   await seedArticle(other.id, { title: 'Sponsored' });
 
   expect(
-    await applyRuleToExisting(
-      { feedId: null, field: 'title', phrase: 'sponsored', action: 'star' },
-      user.id,
-    ),
+    (
+      await applyRuleToExisting(
+        { feedId: null, field: 'title', phrase: 'sponsored', action: 'star' },
+        user.id,
+      )
+    ).matched,
   ).toBe(2);
   expect(
-    await applyRuleToExisting(
-      { feedId: mine.id, field: 'title', phrase: 'sponsored', action: 'star' },
-      user.id,
-    ),
+    (
+      await applyRuleToExisting(
+        { feedId: mine.id, field: 'title', phrase: 'sponsored', action: 'star' },
+        user.id,
+      )
+    ).matched,
   ).toBe(1);
 });
 
-test(`apply looks at no more than the newest ${RULE_APPLY_LIMIT} articles`, async () => {
+test(`apply processes every in-scope article across batches of ${RULE_APPLY_BATCH_SIZE}`, async () => {
   const feed = await seedFeed();
   const user = await seedUser();
   await seedSubscription(user.id, feed.id);
   const now = Date.now();
+  const total = RULE_APPLY_BATCH_SIZE + 3;
   await db.insert(articles).values(
-    Array.from({ length: RULE_APPLY_LIMIT + 3 }, (_, i) => ({
+    Array.from({ length: total }, (_, i) => ({
       feedId: feed.id,
       guid: `g${i}`,
       title: 'Sponsored',
       publishedAt: new Date(now - i * 60_000),
     })),
   );
-  expect(
-    await applyRuleToExisting(
-      { feedId: null, field: 'title', phrase: 'sponsored', action: 'markRead' },
-      user.id,
-    ),
-  ).toBe(RULE_APPLY_LIMIT);
-  // The three oldest were outside the window.
-  for (const i of [RULE_APPLY_LIMIT, RULE_APPLY_LIMIT + 1, RULE_APPLY_LIMIT + 2]) {
-    expect(await stateOf(user.id, `g${i}`)).toBeNull();
-  }
+  const result = await applyRuleToExisting(
+    { feedId: null, field: 'title', phrase: 'sponsored', action: 'markRead' },
+    user.id,
+  );
+  expect(result).toEqual({ matched: total, checked: total, truncated: false });
+  const states = await db.select().from(articleStates).where(eq(articleStates.userId, user.id));
+  expect(states).toHaveLength(total);
+  expect(states.every((s) => s.read && !s.starred)).toBe(true);
+  // The oldest articles were past the first batch boundary.
+  expect(await stateOf(user.id, `g${RULE_APPLY_BATCH_SIZE + 2}`)).toEqual({
+    read: true,
+    starred: false,
+  });
 });
 
 test("a new subscription runs the user's rules over the articles already stored", async () => {
