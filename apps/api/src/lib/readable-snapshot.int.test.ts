@@ -99,6 +99,25 @@ test('two calls at once share one extraction', async () => {
   expect(extractMock).toHaveBeenCalledTimes(1);
 });
 
+test('a forced refresh waits for a running capture, then fetches again', async () => {
+  const feed = await seedFeed();
+  const a = await seedArticle(feed.id, { url: 'https://site.example/p' });
+  const releases: Array<(value: string | null) => void> = [];
+  extractMock.mockImplementation(() => new Promise((resolve) => releases.push(resolve)));
+
+  const first = ensureReadableSnapshot(a.id);
+  const refresh = ensureReadableSnapshot(a.id, { force: true });
+  await vi.waitFor(() => expect(extractMock).toHaveBeenCalledTimes(1));
+
+  releases[0]!('<p>first</p>');
+  expect((await first)?.readableHtml).toBe('<p>first</p>');
+  await vi.waitFor(() => expect(extractMock).toHaveBeenCalledTimes(2));
+
+  releases[1]!('<p>fresh</p>');
+  expect((await refresh)?.readableHtml).toBe('<p>fresh</p>');
+  expect((await stored(a.id)).readableHtml).toBe('<p>fresh</p>');
+});
+
 test('an unknown article gives null', async () => {
   expect(await ensureReadableSnapshot('00000000-0000-4000-8000-000000000000')).toBeNull();
 });
