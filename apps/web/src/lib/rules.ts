@@ -31,10 +31,10 @@ export function useCreateRule() {
   });
 }
 
-export function useUpdateRule() {
+export function useUpdateRule({ inlineError = false }: { inlineError?: boolean } = {}) {
   const qc = useQueryClient();
   return useMutation({
-    meta: { errorMessage: 'Could not change the rule.' },
+    meta: inlineError ? { inlineError: true } : { errorMessage: 'Could not change the rule.' },
     mutationFn: ({ id, ...patch }: UpdateRuleInput & { id: string }) =>
       api<FilterRuleDto>(`/rules/${encodeURIComponent(id)}`, { method: 'PATCH', body: patch }),
     // A switch flips at once; a failure puts it back when the list reloads.
