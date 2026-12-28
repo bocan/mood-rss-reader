@@ -6,6 +6,7 @@ import { configRoutes } from './config.js';
 import { countsRoutes } from './counts.js';
 import { feedRoutes } from './feeds.js';
 import { healthRoutes } from './health.js';
+import { notificationRoutes } from './notifications.js';
 import { opmlRoutes } from './opml.js';
 import { profileRoutes } from './profile.js';
 import { ruleRoutes } from './rules.js';
@@ -24,6 +25,7 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
   await app.register(countsRoutes);
   await app.register(opmlRoutes);
   await app.register(settingsRoutes);
+  await app.register(notificationRoutes);
   await app.register(profileRoutes);
   await app.register(websubRoutes);
   await app.register(searchRoutes);

@@ -2,12 +2,14 @@ import {
   DEFAULT_ARTICLE_VIEWS,
   DENSITIES,
   MAX_ME_LINKS,
+  NOTIFICATION_MODES,
   READING_SIZES,
   READING_WIDTHS,
   SHARE_VISIBILITIES,
   SORT_ORDERS,
   VIEW_MODES,
   type Density,
+  type NotificationMode,
   type Settings,
   type ShareVisibility,
   type UpdateProfileInput,
@@ -25,6 +27,12 @@ import { ApiRequestError } from '@/lib/api';
 import { ARTICLE_VIEW_LABELS } from '@/lib/article-view';
 import { useChangePassword, useSession, useUpdateAccount } from '@/lib/auth';
 import { useResetViews } from '@/lib/folders';
+import {
+  useDeleteNotificationTarget,
+  useNotificationSettings,
+  useTestNotification,
+  useUpdateNotificationSettings,
+} from '@/lib/notifications';
 import { identityInput, useProfile, useUpdateProfile } from '@/lib/profile';
 import { installPlatform, useInstallPrompt } from '@/lib/pwa';
 import { READING_SIZE_LABELS, READING_WIDTH_LABELS } from '@/lib/reading-format';
@@ -587,10 +595,207 @@ export function SharingSection() {
   );
 }
 
+const NOTIFICATION_MODE_LABEL: Record<NotificationMode, string> = {
+  off: 'Off',
+  must_read: 'Must read',
+  all: 'All feeds',
+};
+
+const NOTIFICATION_MODE_HINT: Record<NotificationMode, string> = {
+  off: 'No notifications are sent.',
+  must_read: 'New articles from feeds in your Must read shelf.',
+  all: 'New articles from every feed you follow.',
+};
+
+/** Per-user webhook notifications for new articles. */
+export function NotificationsSection() {
+  const { data } = useNotificationSettings();
+  const update = useUpdateNotificationSettings();
+  const remove = useDeleteNotificationTarget();
+  const test = useTestNotification();
+  const [mode, setMode] = useState<NotificationMode>('off');
+  const [targetUrl, setTargetUrl] = useState('');
+  const [quietStart, setQuietStart] = useState('');
+  const [quietEnd, setQuietEnd] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const seeded = useRef(false);
+
+  useEffect(() => {
+    if (!data || seeded.current) return;
+    seeded.current = true;
+    setMode(data.mode);
+    setTargetUrl(data.targetUrl ?? '');
+    setQuietStart(data.quietHoursStart ?? '');
+    setQuietEnd(data.quietHoursEnd ?? '');
+  }, [data]);
+
+  function browserTimeZone(): string {
+    try {
+      return Intl.DateTimeFormat().resolvedOptions().timeZone || data?.timezone || 'UTC';
+    } catch {
+      return data?.timezone ?? 'UTC';
+    }
+  }
+
+  function save(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    if ((quietStart.trim() === '') !== (quietEnd.trim() === '')) {
+      setError('Set both quiet hour fields, or leave both blank.');
+      return;
+    }
+    const cleanTarget = targetUrl.trim() || null;
+    if (mode !== 'off' && !cleanTarget) {
+      setError('Add a notification URL before turning notifications on.');
+      return;
+    }
+    update.mutate(
+      {
+        mode,
+        targetUrl: cleanTarget,
+        quietHoursStart: quietStart.trim() || null,
+        quietHoursEnd: quietEnd.trim() || null,
+        timezone: browserTimeZone(),
+      },
+      {
+        onSuccess: (next) => {
+          setMode(next.mode);
+          setTargetUrl(next.targetUrl ?? '');
+          setQuietStart(next.quietHoursStart ?? '');
+          setQuietEnd(next.quietHoursEnd ?? '');
+          notify.success('Notification settings saved.');
+        },
+        onError: (err) => setError(errorMessage(err, 'Could not save notification settings.')),
+      },
+    );
+  }
+
+  function removeTarget() {
+    setError(null);
+    remove.mutate(undefined, {
+      onSuccess: (next) => {
+        setMode(next.mode);
+        setTargetUrl(next.targetUrl ?? '');
+        notify.success('Notification URL removed.');
+      },
+      onError: (err) => setError(errorMessage(err, 'Could not remove the notification URL.')),
+    });
+  }
+
+  function sendTest() {
+    setError(null);
+    test.mutate(undefined, {
+      onSuccess: () => notify.success('Test notification sent.'),
+    });
+  }
+
+  return (
+    <section id="notifications" className="space-y-4 rounded-lg border p-4">
+      <h2 className="font-medium">Notifications</h2>
+      <p className="text-xs text-muted-foreground">
+        Get a webhook POST when new articles arrive. Use a public http(s) address.
+      </p>
+      <form onSubmit={save} className="space-y-4">
+        <div className="space-y-1">
+          <Segmented
+            label="Notify me about"
+            value={mode}
+            options={NOTIFICATION_MODES}
+            labels={NOTIFICATION_MODE_LABEL}
+            onChange={setMode}
+          />
+          <p className="text-xs text-muted-foreground">{NOTIFICATION_MODE_HINT[mode]}</p>
+        </div>
+
+        <div className="space-y-1">
+          <label className="block space-y-1">
+            <span className="text-sm">Notification URL</span>
+            <input
+              type="url"
+              value={targetUrl}
+              onChange={(e) => setTargetUrl(e.target.value)}
+              className={inputClass}
+              maxLength={2048}
+              placeholder="https://hooks.example/notifications"
+              aria-describedby="notification-url-hint"
+            />
+          </label>
+          <p id="notification-url-hint" className="text-xs text-muted-foreground">
+            Mood Reader sends a JSON POST with the article id, title, URL, and feed.
+          </p>
+        </div>
+
+        <fieldset className="space-y-1">
+          <legend className="text-sm">Quiet hours</legend>
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <label className="flex items-center gap-2">
+              From
+              <input
+                type="time"
+                aria-label="Quiet hours start"
+                value={quietStart}
+                onChange={(e) => setQuietStart(e.target.value)}
+                className={cn(inputClass, 'w-auto')}
+              />
+            </label>
+            <label className="flex items-center gap-2">
+              To
+              <input
+                type="time"
+                aria-label="Quiet hours end"
+                value={quietEnd}
+                onChange={(e) => setQuietEnd(e.target.value)}
+                className={cn(inputClass, 'w-auto')}
+              />
+            </label>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            No notifications are sent during this window in your local timezone. Leave both blank to
+            turn quiet hours off.
+          </p>
+        </fieldset>
+
+        {error && (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="submit" size="sm" disabled={update.isPending}>
+            {update.isPending ? 'Saving…' : 'Save notifications'}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={sendTest}
+            disabled={!data?.targetUrl || test.isPending}
+          >
+            {test.isPending ? 'Sending…' : 'Send test'}
+          </Button>
+          {data?.targetUrl && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={removeTarget}
+              disabled={remove.isPending}
+            >
+              {remove.isPending ? 'Removing…' : 'Remove target'}
+            </Button>
+          )}
+        </div>
+      </form>
+    </section>
+  );
+}
+
 const MANUAL_INSTALL_STEPS = {
   ios: 'Open Share, then choose Add to Home Screen.',
   android: 'Open the browser menu, then choose Install app or Add to Home screen.',
-  desktop: 'Use the install icon in the address bar, or open the browser menu and choose Install Mood Reader.',
+  desktop:
+    'Use the install icon in the address bar, or open the browser menu and choose Install Mood Reader.',
 } as const;
 
 /** Install guidance for every platform, not only browsers with a native prompt. */
@@ -638,6 +843,8 @@ export function SettingsPage() {
         <AccountSection />
 
         <SharingSection />
+
+        <NotificationsSection />
 
         <section className="space-y-4 rounded-lg border p-4">
           <h2 className="font-medium">Preferences</h2>
