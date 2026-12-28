@@ -7,6 +7,7 @@ import {
   feeds,
   folders,
   invites,
+  notificationSettings,
   profiles,
   sessions,
   subscriptions,
@@ -27,7 +28,7 @@ const rand = (bytes = 4) => randomBytes(bytes).toString('hex');
 /** Truncate every app table. Call in beforeEach for a clean slate per test. */
 export async function resetDb(): Promise<void> {
   await db.execute(
-    sql`truncate users, sessions, folders, feeds, subscriptions, articles, article_states, invites, app_settings, profiles restart identity cascade`,
+    sql`truncate users, sessions, folders, feeds, subscriptions, articles, article_states, invites, app_settings, profiles, notification_settings, notification_deliveries restart identity cascade`,
   );
 }
 
@@ -120,6 +121,20 @@ export async function seedProfile(userId: string, overrides: Partial<ProfileInse
   const [row] = await db
     .insert(profiles)
     .values({ userId, slug: `slug-${rand()}`, ...overrides })
+    .returning();
+  return row!;
+}
+
+type NotificationSettingsInsert = typeof notificationSettings.$inferInsert;
+
+/** Seed notification settings for a user (defaults: off, no target). */
+export async function seedNotificationSettings(
+  userId: string,
+  overrides: Partial<NotificationSettingsInsert> = {},
+) {
+  const [row] = await db
+    .insert(notificationSettings)
+    .values({ userId, ...overrides })
     .returning();
   return row!;
 }

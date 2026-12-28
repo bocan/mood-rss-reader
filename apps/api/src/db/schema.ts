@@ -365,6 +365,39 @@ export const articleStates = pgTable(
   ],
 );
 
+// Per-user new-article notifications. The target URL is a webhook URL and is
+// never logged. Quiet hours are HH:MM in the stored IANA timezone.
+export const notificationSettings = pgTable('notification_settings', {
+  userId: uuid()
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  mode: text().notNull().default('off'),
+  targetUrl: text(),
+  quietHoursStart: text(),
+  quietHoursEnd: text(),
+  timezone: text().notNull().default('UTC'),
+  updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+});
+
+// One row per user/article. Inserted before delivery so concurrent or repeated
+// ingestion attempts send at most one notification per user and article.
+export const notificationDeliveries = pgTable(
+  'notification_deliveries',
+  {
+    userId: uuid()
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    articleId: uuid()
+      .notNull()
+      .references(() => articles.id, { onDelete: 'cascade' }),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.articleId] }),
+    index('notification_deliveries_article_id_idx').on(t.articleId),
+  ],
+);
+
 // --- Public sharing profile (SPEC-019) ------------------------------------
 
 // One row per user, created lazily the first time they configure sharing.

@@ -189,6 +189,22 @@ export interface PasswordResetLinkDto {
   expiresAt: string;
 }
 
+/** How new-article notifications are selected for a user. */
+export const NOTIFICATION_MODES = ['off', 'must_read', 'all'] as const;
+export type NotificationMode = (typeof NOTIFICATION_MODES)[number];
+
+/** Per-user webhook notification settings. */
+export interface NotificationSettingsDto {
+  mode: NotificationMode;
+  /** Public http(s) webhook URL; null when no target is saved. */
+  targetUrl: string | null;
+  /** HH:MM in the user's timezone; both null means quiet hours are off. */
+  quietHoursStart: string | null;
+  quietHoursEnd: string | null;
+  /** IANA timezone used to evaluate quiet hours. */
+  timezone: string;
+}
+
 /** Result of "Run on existing articles" after checking one or more batches. */
 export interface ApplyRuleResult {
   matched: number;

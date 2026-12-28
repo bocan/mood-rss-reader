@@ -16,6 +16,7 @@ import {
   SANITIZER_VERSION,
   sanitizeArticleHtml,
 } from './sanitize.js';
+import { dispatchNewArticleNotifications } from './notifications.js';
 import { findRenamedEntries } from './renamed-entries.js';
 import { applyFilterRules, type RuleArticle } from './rules.js';
 import { toSafeHttpUrl } from './safe-url.js';
@@ -662,7 +663,7 @@ export async function storeNewArticles(feedId: string, rows: NewArticleInsert[])
   if (uniqueRows.length === 0) return;
   await adoptRenamedEntries(feedId, uniqueRows);
   const written = await db.transaction(async (tx) => {
-    const stored: (RuleArticle & { inserted: boolean })[] = [];
+    const stored: (RuleArticle & { url: string | null; inserted: boolean })[] = [];
     for (let offset = 0; offset < uniqueRows.length; offset += ARTICLE_INSERT_BATCH_SIZE) {
       const batch = uniqueRows.slice(offset, offset + ARTICLE_INSERT_BATCH_SIZE);
       const batchRows = await tx
@@ -691,6 +692,7 @@ export async function storeNewArticles(feedId: string, rows: NewArticleInsert[])
         .returning({
           id: articles.id,
           title: articles.title,
+          url: articles.url,
           author: articles.author,
           contentText: articles.contentText,
           summary: articles.summary,
@@ -706,10 +708,10 @@ export async function storeNewArticles(feedId: string, rows: NewArticleInsert[])
   });
   // Filter rules (SPEC-025) act on new articles only. Polling and WebSub
   // pushes both come through here, so both get them.
-  await applyFilterRules(
-    feedId,
-    written.filter((r) => r.inserted),
-  );
+  const inserted = written.filter((r) => r.inserted);
+  await applyFilterRules(feedId, inserted);
+  // Notifications run after rules so a rule that marks an article read wins.
+  await dispatchNewArticleNotifications(feedId, inserted);
 }
 
 /**

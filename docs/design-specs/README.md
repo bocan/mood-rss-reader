@@ -90,6 +90,7 @@ each other unless noted.
 | 024 | Link-rot armor (archives, retention, Wayback)   | 004, 005      | Done   |
 | 025 | Saved searches (virtual feeds) + filter rules   | 006, 015      | Done   |
 | 026 | IndieWeb identity (h-card, rel="me", bookmarks) | 019, 020      | Done   |
+| 027 | New-article webhook notifications               | 021, 022, 025 | Done   |
 
 ## Scope summary
 
@@ -164,3 +165,7 @@ each other unless noted.
   profile; an owner `h-card` on both public pages (Mastodon verification);
   shares marked up as `u-bookmark-of` entries with permalinks; and
   `rel="blogroll"` discovery on the shares page.
+- **027 New-article webhook notifications** - Per-user webhook target with
+  Off / Must read / All feeds modes, quiet hours, test and remove controls,
+  per-user/article dedupe, rule-read skipping, and SSRF-safe delivery from
+  polling and WebSub ingestion.
