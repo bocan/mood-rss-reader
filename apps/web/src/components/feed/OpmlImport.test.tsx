@@ -69,6 +69,55 @@ test('a failed feed shows its name, its address and a plain reason, with the raw
   expect(raw.closest('details')).not.toHaveAttribute('open');
 });
 
+test('clears the file input after an error so the same file can be picked again', async () => {
+  fetchMock
+    .mockImplementationOnce(async () => ({
+      ok: false,
+      status: 400,
+      json: async () => ({ message: 'Invalid OPML' }),
+    }))
+    .mockImplementation(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ feedsAdded: 2, foldersCreated: 1, skipped: 0, failed: [] }),
+    }));
+  renderDialog();
+  const input = screen.getByTestId('opml-file') as HTMLInputElement;
+  Object.defineProperty(input, 'value', {
+    value: 'feeds.opml',
+    writable: true,
+    configurable: true,
+  });
+  const file = new File(['<opml/>'], 'feeds.opml', { type: 'text/xml' });
+
+  pick(file);
+  expect(await screen.findByText('Invalid OPML')).toBeInTheDocument();
+  expect(input.value).toBe('');
+
+  pick(file);
+  await waitFor(() =>
+    expect(screen.getByRole('status')).toHaveTextContent('Added 2 feeds in 1 new folder'),
+  );
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+test('a file read failure shows an inline error and clears the input', async () => {
+  renderDialog();
+  const input = screen.getByTestId('opml-file') as HTMLInputElement;
+  Object.defineProperty(input, 'value', {
+    value: 'broken.opml',
+    writable: true,
+    configurable: true,
+  });
+  const file = new File(['x'], 'broken.opml');
+  Object.defineProperty(file, 'text', { value: () => Promise.reject(new Error('read failed')) });
+
+  pick(file);
+  expect(await screen.findByText(/Could not read that file/)).toBeInTheDocument();
+  expect(input.value).toBe('');
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
 test('a file over 5 MB is refused before upload', async () => {
   renderDialog();
   const big = new File(['x'], 'big.opml');

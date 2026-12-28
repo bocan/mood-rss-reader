@@ -40,15 +40,28 @@ export function OpmlImportPanel({ autoFocus = false }: { autoFocus?: boolean }) 
       ),
   });
 
-  async function onPick(file: File | undefined) {
+  async function onPick(input: HTMLInputElement) {
+    const file = input.files?.[0];
     setError(null);
     setResult(null);
-    if (!file) return;
-    if (file.size > MAX_BYTES) {
-      setError(`That file is ${(file.size / 1024 / 1024).toFixed(1)} MB; the limit is 5 MB.`);
-      return;
+    try {
+      if (!file) return;
+      if (file.size > MAX_BYTES) {
+        setError(`That file is ${(file.size / 1024 / 1024).toFixed(1)} MB; the limit is 5 MB.`);
+        return;
+      }
+      let text: string;
+      try {
+        text = await file.text();
+      } catch {
+        setError('Could not read that file. Try again.');
+        return;
+      }
+      importOpml.mutate(text);
+    } finally {
+      // Let the same file fire change again after a failure.
+      input.value = '';
     }
-    importOpml.mutate(await file.text());
   }
 
   return (
@@ -59,7 +72,7 @@ export function OpmlImportPanel({ autoFocus = false }: { autoFocus?: boolean }) 
         accept=".opml,.xml,text/xml,text/x-opml,application/xml"
         className="hidden"
         data-testid="opml-file"
-        onChange={(e) => void onPick(e.target.files?.[0])}
+        onChange={(e) => void onPick(e.currentTarget)}
       />
       <Button
         autoFocus={autoFocus}
