@@ -1,4 +1,4 @@
-import type { CreateSavedSearchInput, SavedSearchDto } from '@rss/shared';
+import type { CreateSavedSearchInput, SavedSearchDto, UpdateSavedSearchInput } from '@rss/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ArticleFilters } from '@/hooks/use-articles';
 import { api } from './api';
@@ -30,20 +30,30 @@ export function useCreateSavedSearch() {
   });
 }
 
-export function useRenameSavedSearch() {
+export function useUpdateSavedSearch({ inlineError = false }: { inlineError?: boolean } = {}) {
   const qc = useQueryClient();
   return useMutation({
-    meta: { errorMessage: 'Could not rename the search.' },
-    mutationFn: ({ id, name }: { id: string; name: string }) =>
+    meta: inlineError ? { inlineError: true } : { errorMessage: 'Could not update the search.' },
+    mutationFn: ({ id, ...patch }: UpdateSavedSearchInput & { id: string }) =>
       api<SavedSearchDto>(`/searches/${encodeURIComponent(id)}`, {
         method: 'PATCH',
-        body: { name },
+        body: patch,
       }),
-    // Show the new name at once.
-    onMutate: ({ id, name }) => {
-      qc.setQueryData<{ items: SavedSearchDto[] }>(KEY, (d) =>
-        d ? { items: d.items.map((s) => (s.id === id ? { ...s, name } : s)) } : d,
-      );
+    // Show edits and moves at once; a failure puts the list back on reload.
+    onMutate: ({ id, ...patch }) => {
+      qc.setQueryData<{ items: SavedSearchDto[] }>(KEY, (d) => {
+        if (!d) return d;
+        if (patch.position !== undefined) {
+          const moving = d.items.find((s) => s.id === id);
+          if (!moving) return d;
+          const rest = d.items.filter((s) => s.id !== id);
+          rest.splice(Math.min(patch.position, rest.length), 0, { ...moving, ...patch });
+          return { items: rest.map((s, i) => ({ ...s, position: i })) };
+        }
+        return {
+          items: d.items.map((s) => (s.id === id ? { ...s, ...patch } : s)),
+        };
+      });
     },
     onSettled: () => void qc.invalidateQueries({ queryKey: KEY }),
   });

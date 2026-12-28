@@ -28,6 +28,30 @@ const toDto = (r: Row): SavedSearchDto => ({
 const badRequest = (reply: FastifyReply, error: string, message: string) =>
   reply.code(400).send({ error, message, statusCode: 400 });
 
+/** The scope must belong to the caller: a folder they made, a feed they follow. */
+async function scopeError(
+  userId: string,
+  input: { feedId?: string | null; folderId?: string | null },
+): Promise<{ error: string; message: string } | null> {
+  if (input.folderId) {
+    const [own] = await db
+      .select({ id: folders.id })
+      .from(folders)
+      .where(and(eq(folders.id, input.folderId), eq(folders.userId, userId)))
+      .limit(1);
+    if (!own) return { error: 'invalid_scope', message: 'Unknown folder' };
+  }
+  if (input.feedId) {
+    const [own] = await db
+      .select({ id: subscriptions.id })
+      .from(subscriptions)
+      .where(and(eq(subscriptions.feedId, input.feedId), eq(subscriptions.userId, userId)))
+      .limit(1);
+    if (!own) return { error: 'invalid_scope', message: 'You do not follow that feed' };
+  }
+  return null;
+}
+
 /**
  * Saved searches (SPEC-025): a named query and scope pinned to the sidebar.
  * There is no endpoint to run one: the client sends its fields to the
@@ -50,25 +74,10 @@ export async function searchRoutes(app: FastifyInstance): Promise<void> {
     const input = createSavedSearchSchema.parse(request.body);
     const userId = request.user!.id;
 
-    // The scope must be the caller's own: a folder they made, a feed they
-    // follow. A foreign id would otherwise leak nothing, but would be a
-    // search that can never match; refuse it plainly.
-    if (input.folderId) {
-      const [own] = await db
-        .select({ id: folders.id })
-        .from(folders)
-        .where(and(eq(folders.id, input.folderId), eq(folders.userId, userId)))
-        .limit(1);
-      if (!own) return badRequest(reply, 'invalid_scope', 'Unknown folder');
-    }
-    if (input.feedId) {
-      const [own] = await db
-        .select({ id: subscriptions.id })
-        .from(subscriptions)
-        .where(and(eq(subscriptions.feedId, input.feedId), eq(subscriptions.userId, userId)))
-        .limit(1);
-      if (!own) return badRequest(reply, 'invalid_scope', 'You do not follow that feed');
-    }
+    // A foreign id would leak nothing, but would be a search that can never
+    // match; refuse it plainly.
+    const invalid = await scopeError(userId, input);
+    if (invalid) return badRequest(reply, invalid.error, invalid.message);
 
     const [stats] = await db
       .select({ n: count(), top: max(savedSearches.position) })
@@ -104,6 +113,15 @@ export async function searchRoutes(app: FastifyInstance): Promise<void> {
     const userId = request.user!.id;
     if (!UUID_RE.test(id)) return reply.code(404).send(notFound);
 
+    const [owned] = await db
+      .select({ id: savedSearches.id })
+      .from(savedSearches)
+      .where(and(eq(savedSearches.id, id), eq(savedSearches.userId, userId)))
+      .limit(1);
+    if (!owned) return reply.code(404).send(notFound);
+    const invalid = await scopeError(userId, input);
+    if (invalid) return badRequest(reply, invalid.error, invalid.message);
+
     const updated = await db.transaction(async (tx) => {
       const mine = await tx
         .select()
@@ -113,8 +131,16 @@ export async function searchRoutes(app: FastifyInstance): Promise<void> {
       const current = mine.find((s) => s.id === id);
       if (!current) return null;
 
-      if (input.name !== undefined) {
-        await tx.update(savedSearches).set({ name: input.name }).where(eq(savedSearches.id, id));
+      const fields = {
+        ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.q !== undefined ? { q: input.q } : {}),
+        ...(input.feedId !== undefined ? { feedId: input.feedId } : {}),
+        ...(input.folderId !== undefined ? { folderId: input.folderId } : {}),
+        ...(input.starred !== undefined ? { starred: input.starred } : {}),
+        ...(input.unread !== undefined ? { unread: input.unread } : {}),
+      };
+      if (Object.keys(fields).length > 0) {
+        await tx.update(savedSearches).set(fields).where(eq(savedSearches.id, id));
       }
       // Move to the index and renumber the whole list 0..n-1. A user has at
       // most MAX_SAVED_SEARCHES rows, so rewriting them all stays cheap.
