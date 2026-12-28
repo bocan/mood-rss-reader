@@ -26,23 +26,50 @@ export function useOnlineStatus(): boolean {
 }
 
 /** True when the app is running as an installed, standalone PWA. */
-function isStandalone(): boolean {
+export function isStandalone(): boolean {
+  const standaloneDisplay =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(display-mode: standalone)').matches;
   return (
-    window.matchMedia('(display-mode: standalone)').matches ||
+    standaloneDisplay ||
     // iOS Safari exposes this non-standard flag instead of display-mode.
     (navigator as { standalone?: boolean }).standalone === true
   );
 }
 
+export type InstallPlatform = 'ios' | 'android' | 'desktop';
+
+/**
+ * Which manual install steps to show when `beforeinstallprompt` is unavailable.
+ * iPadOS Safari can report a desktop Mac user agent, so use the touch count to
+ * tell an iPad from a Mac.
+ */
+export function installPlatform(
+  userAgent = typeof navigator === 'undefined' ? '' : navigator.userAgent,
+  platform = typeof navigator === 'undefined' ? '' : navigator.platform,
+  maxTouchPoints = typeof navigator === 'undefined' ? 0 : navigator.maxTouchPoints,
+): InstallPlatform {
+  const isMac = /Macintosh/.test(userAgent) || platform === 'MacIntel';
+  if (/iPad|iPhone|iPod/.test(userAgent) || (isMac && maxTouchPoints > 1)) return 'ios';
+  if (/Android/i.test(userAgent)) return 'android';
+  return 'desktop';
+}
+
 /**
  * Captures the deferred install prompt. `canInstall` is false when the browser
  * has not offered one (already installed, unsupported, or iOS Safari).
+ * `standalone` is true when the app is already installed and running alone.
  */
-export function useInstallPrompt(): { canInstall: boolean; promptInstall: () => void } {
+export function useInstallPrompt(): {
+  canInstall: boolean;
+  promptInstall: () => void;
+  standalone: boolean;
+} {
   const [deferred, setDeferred] = useState<BeforeInstallPromptEvent | null>(null);
+  const [standalone] = useState(() => isStandalone());
 
   useEffect(() => {
-    if (isStandalone()) return;
+    if (standalone) return;
     const onPrompt = (e: Event) => {
       e.preventDefault(); // keep the event so we can trigger it from our own UI
       setDeferred(e as BeforeInstallPromptEvent);
@@ -54,7 +81,7 @@ export function useInstallPrompt(): { canInstall: boolean; promptInstall: () => 
       window.removeEventListener('beforeinstallprompt', onPrompt);
       window.removeEventListener('appinstalled', onInstalled);
     };
-  }, []);
+  }, [standalone]);
 
   const promptInstall = () => {
     if (!deferred) return;
@@ -62,7 +89,7 @@ export function useInstallPrompt(): { canInstall: boolean; promptInstall: () => 
     void deferred.userChoice.finally(() => setDeferred(null));
   };
 
-  return { canInstall: deferred !== null, promptInstall };
+  return { canInstall: deferred !== null, promptInstall, standalone };
 }
 
 /**

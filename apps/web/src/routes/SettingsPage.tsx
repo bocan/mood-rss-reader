@@ -26,7 +26,7 @@ import { ARTICLE_VIEW_LABELS } from '@/lib/article-view';
 import { useChangePassword, useSession, useUpdateAccount } from '@/lib/auth';
 import { useResetViews } from '@/lib/folders';
 import { identityInput, useProfile, useUpdateProfile } from '@/lib/profile';
-import { useInstallPrompt } from '@/lib/pwa';
+import { installPlatform, useInstallPrompt } from '@/lib/pwa';
 import { READING_SIZE_LABELS, READING_WIDTH_LABELS } from '@/lib/reading-format';
 import { useSettings } from '@/lib/settings';
 import { SORT_LABELS } from '@/lib/sort-order';
@@ -587,9 +587,40 @@ export function SharingSection() {
   );
 }
 
+const MANUAL_INSTALL_STEPS = {
+  ios: 'Open Share, then choose Add to Home Screen.',
+  android: 'Open the browser menu, then choose Install app or Add to Home screen.',
+  desktop: 'Use the install icon in the address bar, or open the browser menu and choose Install Mood Reader.',
+} as const;
+
+/** Install guidance for every platform, not only browsers with a native prompt. */
+export function InstallAppSection() {
+  const { canInstall, promptInstall, standalone } = useInstallPrompt();
+  if (standalone) return null;
+  const platform = installPlatform();
+  return (
+    <section className="rounded-lg border p-4">
+      <h2 className="font-medium">Install app</h2>
+      <p className="mt-1 text-sm text-muted-foreground">
+        Add Mood Reader to your home screen to launch it full-screen and keep already-read articles
+        available offline.
+      </p>
+      {canInstall ? (
+        <Button className="mt-3" onClick={promptInstall}>
+          <Smartphone className="size-4" /> Install Mood Reader
+        </Button>
+      ) : (
+        <div className="mt-3 space-y-1 text-sm text-muted-foreground">
+          <p>Install from your browser:</p>
+          <p>{MANUAL_INSTALL_STEPS[platform]}</p>
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function SettingsPage() {
   const { settings, update } = useSettings();
-  const { canInstall, promptInstall } = useInstallPrompt();
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => update({ [key]: value });
 
   return (
@@ -679,18 +710,7 @@ export function SettingsPage() {
 
         <RulesSection />
 
-        {canInstall && (
-          <section className="rounded-lg border p-4">
-            <h2 className="font-medium">Install app</h2>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Add Reader to your home screen to launch it full-screen and keep already-read articles
-              available offline.
-            </p>
-            <Button className="mt-3" onClick={promptInstall}>
-              <Smartphone className="size-4" /> Install Mood Reader
-            </Button>
-          </section>
-        )}
+        <InstallAppSection />
 
         <section className="rounded-lg border p-4">
           <h2 className="font-medium">Import subscriptions</h2>
