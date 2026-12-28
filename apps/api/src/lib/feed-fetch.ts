@@ -167,9 +167,7 @@ async function httpGet(
     statusCode: res.statusCode,
     headers: res.headers,
     body: res.body,
-    // undici request() does not expose the post-redirect URL; keep the
-    // requested URL for href resolution.
-    finalUrl: url,
+    finalUrl: res.finalUrl,
   };
 }
 
@@ -220,7 +218,7 @@ export async function fetchAndParseFeed(
     parsed,
     etag: firstHeader(res.headers['etag']),
     lastModified: firstHeader(res.headers['last-modified']),
-    ...discoverWebSubLinks(res.headers['link'], res.body, feedUrl),
+    ...discoverWebSubLinks(res.headers['link'], res.body, res.finalUrl),
   };
 }
 
@@ -567,7 +565,10 @@ export async function discoverFeedCandidates(url: string): Promise<FeedCandidate
       const probe = await httpGet(safeProbe, DISCOVERY_FETCH);
       if (probe.statusCode < 400) {
         const parsed = await parsesAsFeed(probe.body);
-        if (parsed) return [{ feedUrl: safeProbe, title: parsed.title ?? null }];
+        if (parsed) {
+          const feedUrl = toSafeHttpUrl(probe.finalUrl) ?? safeProbe;
+          return [{ feedUrl, title: parsed.title ?? null }];
+        }
       }
     } catch {
       // fall through to generic discovery
@@ -582,11 +583,12 @@ export async function discoverFeedCandidates(url: string): Promise<FeedCandidate
   }
 
   // Direct feed: matching content-type, or the body parses as a feed.
+  const finalUrl = toSafeHttpUrl(res.finalUrl) ?? safeInput;
   const contentType = (firstHeader(res.headers['content-type']) ?? '').toLowerCase();
   const isFeedContentType = FEED_CONTENT_TYPES.some((t) => contentType.includes(t));
   const directParsed = await parsesAsFeed(res.body);
-  if (directParsed) return [{ feedUrl: safeInput, title: directParsed.title ?? null }];
-  if (isFeedContentType) return [{ feedUrl: safeInput, title: null }];
+  if (directParsed) return [{ feedUrl: finalUrl, title: directParsed.title ?? null }];
+  if (isFeedContentType) return [{ feedUrl: finalUrl, title: null }];
 
   // HTML page: collect <link rel="alternate" type="feed-ish">.
   const root = parse(res.body.slice(0, FEED_FETCH_LIMITS.discoveryHtmlChars));
@@ -598,7 +600,7 @@ export async function discoverFeedCandidates(url: string): Promise<FeedCandidate
     if (!FEED_LINK_TYPES.includes(type)) continue;
     const href = link.getAttribute('href');
     if (!href) continue;
-    const feedUrl = toSafeHttpUrl(href, safeInput);
+    const feedUrl = toSafeHttpUrl(href, finalUrl);
     if (!feedUrl) continue;
     candidates.push({
       feedUrl,
@@ -610,9 +612,9 @@ export async function discoverFeedCandidates(url: string): Promise<FeedCandidate
   if (candidates.length === 0) {
     let origin: string;
     try {
-      origin = new URL(safeInput).origin;
+      origin = new URL(finalUrl).origin;
     } catch {
-      origin = safeInput;
+      origin = finalUrl;
     }
     const probes = await mapWithConcurrency(
       FALLBACK_PATHS,
@@ -624,7 +626,11 @@ export async function discoverFeedCandidates(url: string): Promise<FeedCandidate
           const probe = await httpGet(probeUrl, DISCOVERY_FETCH);
           if (probe.statusCode >= 400) return null;
           const parsed = await parsesAsFeed(probe.body);
-          return parsed ? { feedUrl: probeUrl, title: parsed.title ?? null } : null;
+          if (!parsed) return null;
+          return {
+            feedUrl: toSafeHttpUrl(probe.finalUrl) ?? probeUrl,
+            title: parsed.title ?? null,
+          };
         } catch {
           return null;
         }
@@ -804,22 +810,23 @@ async function fetchAndStoreFeedOnce(feed: FeedRow): Promise<void> {
     let faviconUrl: string | null | undefined;
     if (!feed.faviconUrl && siteUrl) {
       let html: string | undefined;
+      let pageUrl = siteUrl;
       try {
-        html = (
-          await httpGet(siteUrl, {
-            maxBytes: FEED_FETCH_LIMITS.faviconHtmlBytes,
-            // The icon links are in the head, so the start of a large page is
-            // enough. A wrong guess here is stored and never looked up again.
-            overflow: 'truncate',
-            deadlineMs: FAVICON_DEADLINE_MS,
-            headersTimeoutMs: FAVICON_HEADERS_TIMEOUT_MS,
-            bodyTimeoutMs: FAVICON_BODY_TIMEOUT_MS,
-          })
-        ).body;
+        const page = await httpGet(siteUrl, {
+          maxBytes: FEED_FETCH_LIMITS.faviconHtmlBytes,
+          // The icon links are in the head, so the start of a large page is
+          // enough. A wrong guess here is stored and never looked up again.
+          overflow: 'truncate',
+          deadlineMs: FAVICON_DEADLINE_MS,
+          headersTimeoutMs: FAVICON_HEADERS_TIMEOUT_MS,
+          bodyTimeoutMs: FAVICON_BODY_TIMEOUT_MS,
+        });
+        html = page.body;
+        pageUrl = page.finalUrl;
       } catch {
         html = undefined;
       }
-      faviconUrl = resolveFavicon(siteUrl, html);
+      faviconUrl = resolveFavicon(pageUrl, html);
     }
 
     // WebSub bookkeeping (SPEC-021): persist the discovered hub/topic. Any

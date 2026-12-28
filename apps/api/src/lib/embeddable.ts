@@ -114,7 +114,7 @@ async function checkEmbeddableOnce(url: string, appOrigin: string): Promise<Arti
       deadlineMs: TIMEOUT_MS,
       headers: { 'user-agent': BROWSER_LIKE_USER_AGENT, accept: 'text/html,application/xhtml+xml' },
     });
-    const reason = frameBlock(res.headers, appOrigin, url);
+    const reason = frameBlock(res.headers, appOrigin, res.finalUrl ?? url);
     return { embeddable: reason === null, reason };
   } catch (err) {
     if (err instanceof SsrfBlockedError) return { embeddable: false, reason: null };

@@ -5,6 +5,8 @@ interface RespSpec {
   statusCode?: number;
   headers?: Record<string, string | string[]>;
   body?: string;
+  /** Simulate a redirect whose final response came from this URL. */
+  finalUrl?: string;
 }
 const responses = vi.hoisted(() => new Map<string, RespSpec>());
 
@@ -22,6 +24,7 @@ vi.mock('undici', () => ({
     return {
       statusCode: r.statusCode ?? 200,
       headers: r.headers ?? {},
+      context: r.finalUrl ? { history: [new URL(url), new URL(r.finalUrl)] } : undefined,
       body: {
         async *[Symbol.asyncIterator]() {
           yield Buffer.from(r.body ?? '', 'utf8');
@@ -102,6 +105,32 @@ describe('discoverFeedCandidates', () => {
     );
     const out = await discoverFeedCandidates(url);
     expect(out).toEqual([{ feedUrl: 'https://blog.example/feed', title: 'Feed' }]);
+  });
+
+  test('resolves alternate links against the final redirect URL', async () => {
+    const url = 'https://old.example/';
+    const finalUrl = 'https://new.example/blog/';
+    responses.set(url, {
+      ...html('<link rel="alternate" type="application/rss+xml" href="feed.xml" title="Feed" />'),
+      finalUrl,
+    });
+    const feedUrl = 'https://new.example/blog/feed.xml';
+    responses.set(feedUrl, {
+      headers: { 'content-type': 'application/rss+xml' },
+      body: RSS('Redirected'),
+    });
+    expect(await discoverFeedCandidates(url)).toEqual([{ feedUrl, title: 'Feed' }]);
+  });
+
+  test('returns the final URL for a redirected direct feed', async () => {
+    const url = 'https://old.example/feed';
+    const finalUrl = 'https://new.example/feed.xml';
+    responses.set(url, {
+      headers: { 'content-type': 'application/rss+xml' },
+      body: RSS('Redirected'),
+      finalUrl,
+    });
+    expect(await discoverFeedCandidates(url)).toEqual([{ feedUrl: finalUrl, title: 'Redirected' }]);
   });
 
   test('falls back to probing common paths when no link tags exist', async () => {
@@ -816,6 +845,24 @@ describe('fetchAndParseFeed', () => {
       expect(result.parsed.items[1]!.isoDate).toBeUndefined();
       expect(result.parsed.items[2]!.isoDate).toBe('2026-01-01T12:00:00.000Z');
     }
+  });
+
+  test('resolves WebSub links against the final feed URL after redirects', async () => {
+    const url = 'https://old.example/feed';
+    const finalUrl = 'https://new.example/blog/feed.xml';
+    responses.set(url, {
+      headers: { 'content-type': 'application/atom+xml' },
+      finalUrl,
+      body:
+        '<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom">' +
+        '<title>T</title><link rel="hub" href="hub"/></feed>',
+    });
+    const result = await fetchAndParseFeed(url);
+    expect(result).toMatchObject({
+      status: 'ok',
+      hubUrl: 'https://new.example/blog/hub',
+      topicUrl: finalUrl,
+    });
   });
 
   test('parses a 200 feed and returns caching headers', async () => {

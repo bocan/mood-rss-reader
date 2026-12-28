@@ -84,10 +84,11 @@ export async function extractReadableHtml(url: string): Promise<string | null> {
     // Drop isolated layout separators Readability leaves behind, then sanitize.
     // linkedom does not track the document's URL, so Readability cannot
     // absolutize relative links itself; the sanitizer resolves them against
-    // `url`, matching SPEC-001's ingestion path.
-    let clean = sanitizeArticleHtml(stripSeparatorNodes(article.content), url);
+    // the final URL after redirects, matching SPEC-001's ingestion path.
+    const baseUrl = res.finalUrl ?? url;
+    let clean = sanitizeArticleHtml(stripSeparatorNodes(article.content), baseUrl);
     if (clean.length > READABLE_LIMITS.htmlChars) {
-      clean = sanitizeArticleHtml(clean.slice(0, READABLE_LIMITS.htmlChars), url);
+      clean = sanitizeArticleHtml(clean.slice(0, READABLE_LIMITS.htmlChars), baseUrl);
     }
     return clean.trim() ? clean : null;
   } catch {
