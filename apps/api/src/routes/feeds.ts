@@ -114,7 +114,7 @@ async function subscriptionRow(subscriptionId: string, userId: string) {
     .select(subscriptionColumns)
     .from(subscriptions)
     .innerJoin(feeds, eq(subscriptions.feedId, feeds.id))
-    .where(eq(subscriptions.id, subscriptionId))
+    .where(and(eq(subscriptions.id, subscriptionId), eq(subscriptions.userId, userId)))
     .limit(1);
   if (!row) return null;
   const counts = await getUnreadCountsByFeed(userId);
