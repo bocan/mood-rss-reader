@@ -9,7 +9,7 @@ import { fetchAndStoreFeed, normalizeFeedUrl } from '../lib/feed-fetch.js';
 import { applyRulesToNewSubscription } from '../lib/rules.js';
 import { buildOpml, OpmlParseError, parseOpml, type OpmlOutline } from '../lib/opml.js';
 import { buildUserFeedTree } from '../lib/opml-tree.js';
-import { renormalizeFolderScope, renormalizeSubscriptionScope } from '../lib/ordering.js';
+import { renormalizeFolderScope, renormalizeSubscriptionScope, type Tx } from '../lib/ordering.js';
 import {
   dropNewFeedIfUnused,
   feedQuotaError,
@@ -31,11 +31,35 @@ async function mapWithLimit<T>(items: T[], limit: number, run: (item: T) => Prom
   await Promise.all(workers);
 }
 
-/** One subscription to create, already resolved to its destination folder. */
+/** A folder to find or create under its planned parent, resolved only for a feed that will subscribe. */
+interface PlannedFolder {
+  name: string;
+  parent: PlannedFolder | null;
+}
+
+/** One subscription to create, with its planned folder chain. */
 interface PendingFeed {
   title: string | null;
   xmlUrl: string;
-  folderId: string | null;
+  folder: PlannedFolder | null;
+}
+
+interface ResolvedFolder {
+  id: string;
+  createdParentIds: (string | null)[];
+}
+
+const MAX_OPML_DEPTH = 32;
+
+/** Iterative depth check, before walking, so malformed nesting cannot recurse deep. */
+function exceedsDepth(outlines: OpmlOutline[], maxDepth: number): boolean {
+  const stack = outlines.map((outline) => ({ outline, depth: 1 }));
+  while (stack.length > 0) {
+    const { outline, depth } = stack.pop()!;
+    if (depth > maxDepth) return true;
+    for (const child of outline.children) stack.push({ outline: child, depth: depth + 1 });
+  }
+  return false;
 }
 
 export async function opmlRoutes(app: FastifyInstance): Promise<void> {
@@ -67,6 +91,14 @@ export async function opmlRoutes(app: FastifyInstance): Promise<void> {
         });
       }
 
+      if (exceedsDepth(tree, MAX_OPML_DEPTH)) {
+        return reply.code(400).send({
+          error: 'invalid_opml',
+          message: `OPML nesting is too deep (maximum ${MAX_OPML_DEPTH} levels)`,
+          statusCode: 400,
+        });
+      }
+
       const result: ImportOpmlResult = {
         foldersCreated: 0,
         feedsAdded: 0,
@@ -75,37 +107,45 @@ export async function opmlRoutes(app: FastifyInstance): Promise<void> {
       };
       const pending: PendingFeed[] = [];
       const touchedFolderScopes = new Set<string | null>();
+      const touchedSubscriptionScopes = new Set<string | null>();
 
-      /** Find-or-create a folder by case-insensitive name under a parent. */
-      async function ensureFolder(name: string, parentId: string | null): Promise<string> {
-        const [existing] = await db
+      /** Find-or-create a planned folder chain inside the quota transaction. */
+      async function ensureFolder(tx: Tx, plan: PlannedFolder): Promise<ResolvedFolder> {
+        let parentId: string | null = null;
+        const createdParentIds: (string | null)[] = [];
+        if (plan.parent) {
+          const parent = await ensureFolder(tx, plan.parent);
+          parentId = parent.id;
+          createdParentIds.push(...parent.createdParentIds);
+        }
+
+        const [existing] = await tx
           .select({ id: folders.id })
           .from(folders)
           .where(
             and(
               eq(folders.userId, userId),
               parentId === null ? isNull(folders.parentId) : eq(folders.parentId, parentId),
-              sql`lower(${folders.name}) = lower(${name})`,
+              sql`lower(${folders.name}) = lower(${plan.name})`,
             ),
           )
           .limit(1);
-        if (existing) return existing.id;
+        if (existing) return { id: existing.id, createdParentIds };
 
-        const [created] = await db
+        const [created] = await tx
           .insert(folders)
-          .values({ userId, name, parentId })
+          .values({ userId, name: plan.name, parentId })
           .returning({ id: folders.id });
-        result.foldersCreated++;
-        touchedFolderScopes.add(parentId);
-        return created!.id;
+        createdParentIds.push(parentId);
+        return { id: created!.id, createdParentIds };
       }
 
       /**
        * Walk the outline tree. Depth is capped at one level (SPEC-007), so
        * outlines nested deeper attach to the nearest created folder rather than
-       * being dropped.
+       * being dropped. Folders are only planned here, not created yet.
        */
-      async function walk(outlines: OpmlOutline[], folderId: string | null, depth: number) {
+      function walk(outlines: OpmlOutline[], folder: PlannedFolder | null, depth: number): void {
         for (const outline of outlines) {
           if (outline.xmlUrl) {
             // Canonical form so an OPML variant of an already-known feed
@@ -113,7 +153,7 @@ export async function opmlRoutes(app: FastifyInstance): Promise<void> {
             pending.push({
               title: outline.title,
               xmlUrl: normalizeFeedUrl(outline.xmlUrl),
-              folderId,
+              folder,
             });
             continue;
           }
@@ -128,21 +168,21 @@ export async function opmlRoutes(app: FastifyInstance): Promise<void> {
             continue;
           }
           if (!outline.title) {
-            await walk(outline.children, folderId, depth);
+            walk(outline.children, folder, depth);
             continue;
           }
           // Folder. Only nest one level; deeper outlines reuse this folder.
-          const targetId =
+          const target: PlannedFolder | null =
             depth === 0
-              ? await ensureFolder(outline.title, null)
+              ? { name: outline.title, parent: null }
               : depth === 1
-                ? await ensureFolder(outline.title, folderId)
-                : folderId;
-          await walk(outline.children, targetId, depth + 1);
+                ? { name: outline.title, parent: folder }
+                : folder;
+          walk(outline.children, target, depth + 1);
         }
       }
 
-      await walk(tree, null, 0);
+      walk(tree, null, 0);
 
       await mapWithLimit(pending, IMPORT_CONCURRENCY, async (item) => {
         const fail = (reason: string) =>
@@ -197,12 +237,21 @@ export async function opmlRoutes(app: FastifyInstance): Promise<void> {
           // Already subscribed (before the import, through an OPML that lists the
           // feed twice, or in a concurrent subscribe) is a skip, not a failure.
           const inserted = await withUserQuota(userId, async (tx) => {
+            const [existingSub] = await tx
+              .select({ id: subscriptions.id })
+              .from(subscriptions)
+              .where(and(eq(subscriptions.userId, userId), eq(subscriptions.feedId, feedId)))
+              .limit(1);
+            if (existingSub) return { rows: [], folder: null };
+
+            // Create the folder only when a subscription will use it.
+            const folder = item.folder ? await ensureFolder(tx, item.folder) : null;
             const rows = await tx
               .insert(subscriptions)
               .values({
                 userId,
                 feedId,
-                folderId: item.folderId,
+                folderId: folder?.id ?? null,
                 customTitle: item.title,
               })
               .onConflictDoNothing({ target: [subscriptions.userId, subscriptions.feedId] })
@@ -210,10 +259,17 @@ export async function opmlRoutes(app: FastifyInstance): Promise<void> {
             if (rows.length > 0) {
               await tx.update(feeds).set({ orphanedAt: null }).where(eq(feeds.id, feedId));
             }
-            return rows;
+            return { rows, folder };
           });
-          if (inserted.length > 0) {
+          if (inserted.folder) {
+            result.foldersCreated += inserted.folder.createdParentIds.length;
+            for (const parentId of inserted.folder.createdParentIds) {
+              touchedFolderScopes.add(parentId);
+            }
+          }
+          if (inserted.rows.length > 0) {
             result.feedsAdded++;
+            touchedSubscriptionScopes.add(inserted.folder?.id ?? null);
             // The feed's articles were stored before this user subscribed,
             // so their filter rules have not seen them yet (SPEC-025).
             await applyRulesToNewSubscription(userId, feedId);
@@ -231,7 +287,7 @@ export async function opmlRoutes(app: FastifyInstance): Promise<void> {
         for (const scope of touchedFolderScopes) {
           await renormalizeFolderScope(tx, userId, scope);
         }
-        for (const scope of new Set(pending.map((p) => p.folderId))) {
+        for (const scope of touchedSubscriptionScopes) {
           await renormalizeSubscriptionScope(tx, userId, scope);
         }
       });

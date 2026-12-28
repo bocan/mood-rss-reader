@@ -29,6 +29,7 @@ afterAll(async () => {
 });
 const defaultMaxFeeds = env.MAX_FEEDS_PER_USER;
 const defaultMaxSubscriptions = env.MAX_SUBSCRIPTIONS_PER_USER;
+const defaultMaxFolders = env.MAX_FOLDERS_PER_USER;
 
 beforeEach(async () => {
   await resetDb();
@@ -37,6 +38,7 @@ beforeEach(async () => {
 afterEach(() => {
   env.MAX_FEEDS_PER_USER = defaultMaxFeeds;
   env.MAX_SUBSCRIPTIONS_PER_USER = defaultMaxSubscriptions;
+  env.MAX_FOLDERS_PER_USER = defaultMaxFolders;
 });
 
 const importOpml = (cookie: string, opml: string) =>
@@ -228,6 +230,85 @@ test('fails new feeds that exceed the per-user feed quota', async () => {
   expect(fetchAndStoreFeed).not.toHaveBeenCalled();
   expect(
     await db.select().from(feeds).where(eq(feeds.feedUrl, 'https://new.example/rss')),
+  ).toHaveLength(0);
+});
+
+test('creates no folders when every feed is rejected by quota', async () => {
+  env.MAX_SUBSCRIPTIONS_PER_USER = 1;
+  const user = await seedUser();
+  const known = await seedFeed({ feedUrl: 'https://known.example/rss' });
+  await seedSubscription(user.id, known.id);
+  const cookie = await loginAs(user);
+
+  const res = await importOpml(
+    cookie,
+    wrap(
+      '<outline text="A"><outline text="One" xmlUrl="https://a.example/1" /></outline>' +
+        '<outline text="B"><outline text="Two" xmlUrl="https://a.example/2" /></outline>',
+    ),
+  );
+  expect(res.statusCode).toBe(200);
+  const body = res.json();
+  expect(body.foldersCreated).toBe(0);
+  expect(body.feedsAdded).toBe(0);
+  expect(body.failed).toHaveLength(2);
+  expect(await db.select().from(folders).where(eq(folders.userId, user.id))).toHaveLength(0);
+});
+
+test('enforces the folder quota and rolls back folders for failed feeds', async () => {
+  env.MAX_FOLDERS_PER_USER = 1;
+  const user = await seedUser();
+  const cookie = await loginAs(user);
+
+  const res = await importOpml(
+    cookie,
+    wrap(
+      '<outline text="A"><outline text="One" xmlUrl="https://one.example/rss" /></outline>' +
+        '<outline text="B"><outline text="Two" xmlUrl="https://two.example/rss" /></outline>',
+    ),
+  );
+  expect(res.statusCode).toBe(200);
+  const body = res.json();
+  expect(body.foldersCreated).toBe(1);
+  expect(body.feedsAdded).toBe(1);
+  expect(body.failed).toHaveLength(1);
+  expect(body.failed[0].reason).toContain('You can create up to 1 folders');
+
+  const folderRows = await db.select().from(folders).where(eq(folders.userId, user.id));
+  expect(folderRows).toHaveLength(1);
+  expect(
+    await db.select().from(subscriptions).where(eq(subscriptions.userId, user.id)),
+  ).toHaveLength(1);
+  expect(await db.select().from(feeds)).toHaveLength(1);
+});
+
+test('folder outlines with no feeds create no folders', async () => {
+  const user = await seedUser();
+  const cookie = await loginAs(user);
+
+  const res = await importOpml(
+    cookie,
+    wrap('<outline text="Empty"><outline text="AlsoEmpty" /></outline>'),
+  );
+  expect(res.json()).toMatchObject({ foldersCreated: 0, feedsAdded: 0, skipped: 0 });
+  expect(await db.select().from(folders).where(eq(folders.userId, user.id))).toHaveLength(0);
+});
+
+test('rejects OPML nested deeper than the allowed depth', async () => {
+  const user = await seedUser();
+  const cookie = await loginAs(user);
+  let body = '<outline text="Leaf" xmlUrl="https://deep.example/rss" />';
+  for (let i = 0; i < 40; i++) body = `<outline text="F${i}">${body}</outline>`;
+
+  const res = await importOpml(cookie, wrap(body));
+  expect(res.statusCode).toBe(400);
+  expect(res.json()).toMatchObject({
+    error: 'invalid_opml',
+    message: expect.stringContaining('too deep'),
+  });
+  expect(await db.select().from(folders).where(eq(folders.userId, user.id))).toHaveLength(0);
+  expect(
+    await db.select().from(subscriptions).where(eq(subscriptions.userId, user.id)),
   ).toHaveLength(0);
 });
 

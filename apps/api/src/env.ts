@@ -60,6 +60,7 @@ export const envSchema = z.object({
   // limits how many followed feeds may be ones this user was first to add.
   MAX_FEEDS_PER_USER: z.coerce.number().int().positive().default(1000),
   MAX_SUBSCRIPTIONS_PER_USER: z.coerce.number().int().positive().default(1000),
+  MAX_FOLDERS_PER_USER: z.coerce.number().int().positive().default(1000),
   // Cap all feed rows created by one user, including unsubscribed orphans
   // during their restore window, so cycles cannot grow storage without bound.
   MAX_CREATED_FEEDS_PER_USER: z.coerce.number().int().positive().default(5000),
