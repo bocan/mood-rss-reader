@@ -751,7 +751,7 @@ export function ReaderPage() {
         className={cn(
           'min-w-0 truncate text-sm font-medium',
           // An open phone search box takes the label's place.
-          phoneSearchShown && 'hidden sm:inline',
+          phoneSearchShown && 'hidden md:inline',
         )}
       >
         {/* The scope stays in view while searching; the strip over the
@@ -767,7 +767,7 @@ export function ReaderPage() {
         )}
       </span>
       <div
-        className={cn('ml-auto flex items-center gap-2', phoneSearchShown && 'flex-1 sm:flex-none')}
+        className={cn('ml-auto flex items-center gap-2', phoneSearchShown && 'flex-1 md:flex-none')}
       >
         <Button
           variant="ghost"
@@ -785,7 +785,7 @@ export function ReaderPage() {
           onChange={setSearchInput}
           onLeave={() => setPhoneSearchOpen(false)}
           className={cn(
-            'min-w-0 sm:block sm:w-44 sm:flex-none lg:w-56',
+            'min-w-0 md:block md:w-32 md:flex-none lg:w-56',
             // Phones reach search from the bottom nav's Search tab.
             phoneSearchShown ? 'block w-full flex-1' : 'hidden',
           )}
@@ -802,7 +802,7 @@ export function ReaderPage() {
           />
         )}
         {canMarkAll && (
-          <div className="hidden items-center sm:flex">
+          <div className="hidden items-center lg:flex">
             <Button
               variant="ghost"
               size="sm"
@@ -833,23 +833,23 @@ export function ReaderPage() {
             </DropdownMenu>
           </div>
         )}
-        <div className="hidden sm:flex">
+        <div className="hidden lg:flex">
           <UnreadToggle unreadOnly={unreadOnly} onChange={changeUnreadOnly} />
         </div>
         {!isSearching && (
-          <div className="hidden sm:flex">
+          <div className="hidden lg:flex">
             <SortToggle sort={sort} onChange={setSort} />
           </div>
         )}
-        <div className="hidden sm:flex">
+        <div className="hidden lg:flex">
           <ViewSwitcher view={view} onChange={setView} />
         </div>
       </div>
     </>
   );
 
-  // Below sm the header keeps only back, the scope, and refresh; the rest of
-  // the bar lives in AppShell's "More actions" menu (#22).
+  // Below lg the header keeps back, the scope, refresh and search; the rest
+  // of the bar lives in AppShell's "More actions" menu (#22, #397).
   const phoneMenu = (
     <>
       {canMarkAll && (

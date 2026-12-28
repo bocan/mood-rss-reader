@@ -37,7 +37,7 @@ test('with phone items, a phone-only menu holds them, then settings and sign out
   renderShell(<DropdownMenuItem onSelect={onMark}>Mark all read</DropdownMenuItem>);
 
   const trigger = screen.getByRole('button', { name: 'More actions' });
-  expect(trigger).toHaveClass('sm:hidden');
+  expect(trigger).toHaveClass('lg:hidden');
   fireEvent.keyDown(trigger, { key: 'Enter' });
 
   const items = screen.getAllByRole('menuitem').map((i) => i.textContent);
@@ -45,6 +45,16 @@ test('with phone items, a phone-only menu holds them, then settings and sign out
   expect(items.slice(1)).toEqual(['Theme and settings', 'Sign out']);
   fireEvent.click(screen.getByRole('menuitem', { name: 'Mark all read' }));
   expect(onMark).toHaveBeenCalled();
+});
+
+test('with phone items, the desktop account controls wait for lg while the menu covers tablets', () => {
+  renderShell(<DropdownMenuItem>Mark all read</DropdownMenuItem>);
+
+  expect(screen.getByRole('button', { name: 'More actions' })).toHaveClass('lg:hidden');
+  expect(screen.getByRole('button', { name: 'Sign out' }).closest('.hidden')).toHaveClass(
+    'hidden',
+    'lg:flex',
+  );
 });
 
 test('the header shows the product name, Mood Reader', () => {
