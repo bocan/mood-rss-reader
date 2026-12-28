@@ -210,7 +210,7 @@ export async function fetchAndParseFeed(
     bodyTimeoutMs: FEED_BODY_TIMEOUT_MS,
   });
   if (res.statusCode === 304) return { status: 'not-modified' };
-  if (res.statusCode >= 400) throw new Error(`HTTP ${res.statusCode}`);
+  if (res.statusCode >= 300) throw new Error(`HTTP ${res.statusCode}`);
 
   const parsed = await parseFeedString(res.body);
   return {
