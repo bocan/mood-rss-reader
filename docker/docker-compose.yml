@@ -33,7 +33,10 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rss}
       POSTGRES_DB: ${POSTGRES_DB:-rss}
     volumes:
-      - db-data:/var/lib/postgresql/data
+      # Postgres 18 stores its data under /var/lib/postgresql/18/docker, so
+      # mount the parent directory, not the old /data path. See README for the
+      # upgrade steps for an existing Postgres 17 volume.
+      - db-data:/var/lib/postgresql
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-rss} -d ${POSTGRES_DB:-rss}']
       interval: 5s
