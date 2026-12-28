@@ -65,6 +65,7 @@ import { useArticleToggles } from '@/hooks/use-article-toggles';
 import type { ArticleFilters, ArticleListItem } from '@/hooks/use-articles';
 import { useLeaveGoneFeed } from '@/hooks/use-leave-gone-feed';
 import { useLeaveGoneFolder } from '@/hooks/use-leave-gone-folder';
+import { usePhoneStep } from '@/hooks/use-phone-step';
 import { useListView, useSortOrder, type SortScope, type ViewScope } from '@/hooks/use-list-view';
 import { useShortcuts } from '@/hooks/use-shortcuts';
 import { useSidebar } from '@/hooks/use-sidebar';
@@ -135,7 +136,7 @@ export function ReaderPage() {
   // Phone-only stacked navigation: feeds -> list (-> reader, driven by the
   // ?article param). Starts on the feed picker, which desktop keeps in the
   // sidebar but phones otherwise cannot reach.
-  const [mobileStep, setMobileStep] = useState<'feeds' | 'list'>('feeds');
+  const { step: mobileStep, goToList, backToFeeds } = usePhoneStep(isPhone);
 
   // Sidebar ordering: by name, by unread, or manual (#27). Persisted locally.
   const [feedSort, setFeedSort] = useState<FeedSort>(() => {
@@ -294,11 +295,6 @@ export function ReaderPage() {
 
   const { selectedId, selectArticle, clearArticle } = useArticleHistory();
 
-  // Advance the phone flow to the list when a scope is chosen. The reader step
-  // is driven by the ?article search param, so hardware/browser back pops the
-  // reader back to the list for free; list -> feeds is the explicit control
-  // below (a manual history barrier here would desync react-router's stack).
-  const goToList = () => setMobileStep('list');
   // Changing scope always drops the article you were reading, so the reading
   // region resets to the new scope's list/cards/magazine instead of stranding the
   // old article in view while the list underneath changes feeds.
@@ -746,7 +742,7 @@ export function ReaderPage() {
           size="icon"
           aria-label="Back to feeds"
           className="-ml-1 shrink-0"
-          onClick={() => setMobileStep('feeds')}
+          onClick={backToFeeds}
         >
           <ChevronLeft />
         </Button>

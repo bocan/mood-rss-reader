@@ -2,9 +2,27 @@ import { useCallback } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { isUuid } from '@/lib/ids';
 
-/** History state on an article entry that was pushed from the article list. */
+/** History state shared by the open article and the phone step. */
 export interface ReaderHistoryState {
+  /** This article entry was pushed from the article list. */
   readerFromList?: boolean;
+  /** Phone layout: this entry is the article list step after the feed picker. */
+  phoneList?: boolean;
+}
+
+/** Merge the list marker into any existing history state. */
+function withListMarker(state: unknown): Record<string, unknown> {
+  const base =
+    state && typeof state === 'object' ? (state as Record<string, unknown>) : undefined;
+  return { ...base, readerFromList: true };
+}
+
+/** Drop only the list marker, keeping other state such as the phone step. */
+function withoutListMarker(state: unknown): unknown {
+  if (!state || typeof state !== 'object') return null;
+  const next = { ...(state as Record<string, unknown>) };
+  delete next.readerFromList;
+  return Object.keys(next).length > 0 ? next : null;
 }
 
 /**
@@ -39,7 +57,7 @@ export function useArticleHistory() {
         setSearchParams(next, { replace: true, state: location.state });
         return;
       }
-      const state: ReaderHistoryState = { readerFromList: true };
+      const state = withListMarker(location.state);
       setSearchParams(next, { state });
     },
     [location.state, searchParams, selectedId, setSearchParams],
@@ -54,9 +72,9 @@ export function useArticleHistory() {
       }
       const next = new URLSearchParams(searchParams);
       next.delete('article');
-      setSearchParams(next, { replace: true, state: null });
+      setSearchParams(next, { replace: true, state: withoutListMarker(location.state) });
     },
-    [fromList, navigate, searchParams, setSearchParams],
+    [fromList, location.state, navigate, searchParams, setSearchParams],
   );
 
   return { selectedId, selectArticle, clearArticle };
