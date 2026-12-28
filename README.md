@@ -105,31 +105,172 @@ pnpm --filter @rss/api dev:worker
 ## Production (single stack)
 
 ```bash
-cp .env.example .env          # set SESSION_SECRET, DB password, SITE_ADDRESS and matching APP_ORIGIN
+cp .env.example .env          # set SESSION_SECRET, POSTGRES_PASSWORD, SITE_ADDRESS and matching APP_ORIGIN
 docker compose -f docker/docker-compose.yml up -d --build
 ```
 
 Set `APP_ORIGIN` to the exact public HTTPS origin, for example
 `https://your-mac.local` matching `SITE_ADDRESS`. The API accepts state-changing
-requests only from that origin.
+requests only from that origin. `APP_ORIGIN` and `PUBLIC_URL` must be HTTP(S)
+origins with no path, and they are normalized to scheme plus host plus port.
+Set a strong `POSTGRES_PASSWORD`; the default `rss` password is for development
+only. Set `PUBLIC_URL` too if WebSub push or public links are needed.
 
 This starts Postgres, runs migrations once, then launches the API (serving the
-SPA on `:3000`) and the feed worker.
+SPA on `:3000`) and the feed worker. The supplied compose file binds the API
+port to `127.0.0.1` only, so LAN clients reach the app through the reverse
+proxy.
 
 ### Reverse proxy and public URLs
 
-The supplied compose stack puts Caddy in front of the API. The API trusts only
-Caddy's fixed container address through `TRUSTED_PROXIES`. If you use another
-reverse proxy, set `TRUSTED_PROXIES` to its IP address or CIDR (comma-separated).
-Leave it unset for direct exposure, so clients cannot spoof `X-Forwarded-For`,
-`X-Forwarded-Host`, or `X-Forwarded-Proto`.
+The supplied compose stack puts Caddy in front of the API. Caddy terminates
+HTTPS, and the API trusts only Caddy's fixed container address through
+`TRUSTED_PROXIES` (`172.30.0.2` by default, set by the compose file). Keep the
+three `header_up` lines in `docker/Caddyfile`: they overwrite the forwarding
+headers from the client instead of trusting what the client sent. If you
+change the compose network or use another Caddy container, set
+`TRUSTED_PROXIES` to that proxy's IP address or CIDR.
+
+On the default LAN setup, Caddy uses its internal CA. Install its root
+certificate on each client before trusting the site; the commands are at the
+top of `docker/Caddyfile`. For a public domain, change `SITE_ADDRESS` and the
+Caddyfile TLS setting as described in that file.
+
+If you use nginx instead, remove or disable the supplied Caddy service and
+point nginx at the API: `http://127.0.0.1:3000` for nginx on the host, or
+`http://api:3000` for nginx on the compose network. Set `TRUSTED_PROXIES` to
+`127.0.0.1` for host nginx, or to the nginx container IP or compose subnet CIDR.
+Do not trust a broad range or `0.0.0.0/0`. Set the forwarding headers at the
+public edge, and allow request bodies at least as large as
+`max(MAX_FEED_BYTES, OPML_MAX_BYTES + 64 KiB)`. With the defaults that is
+16 MiB; Nginx's default 1 MB limit is too small for WebSub pushes and large
+OPML imports.
+
+Example nginx configuration. Put the `map` and `log_format` in the `http`
+block, and replace the certificate paths:
+
+```nginx
+# Hide the WebSub callback capability token from access logs.
+map $request_uri $mood_log_uri {
+    ~^/api/websub/callback/  /api/websub/callback/[redacted];
+    default                  $request_uri;
+}
+log_format mood '$remote_addr [$time_local] "$request_method $mood_log_uri $server_protocol" '
+                '$status $body_bytes_sent "$http_referer" "$http_user_agent"';
+
+server {
+    listen 80;
+    server_name reader.example.com;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    server_name reader.example.com;
+    ssl_certificate     /etc/ssl/reader/fullchain.pem;
+    ssl_certificate_key /etc/ssl/reader/privkey.pem;
+
+    client_max_body_size 17m;
+    access_log /var/log/nginx/access.log mood;
+
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 300s;
+    }
+}
+```
+
+If another trusted proxy is in front of nginx, use
+`$proxy_add_x_forwarded_for` and configure nginx real-IP handling for that
+proxy. Forward all paths, including `/api/` and `/u/`; the API serves the SPA,
+the API, public share pages, and WebSub callbacks. Caddy has no default body
+size limit, but if you add one, match the same size. Caddy does not enable
+access logs by default; if you enable them, redact the
+`/api/websub/callback/<token>` path or do not log callback URLs.
 
 Public share pages and feeds build absolute links from `PUBLIC_URL` when set,
 otherwise from `APP_ORIGIN`. They never use the request `Host` header. Set
-`PUBLIC_URL` to the public base URL and `APP_ORIGIN` to the public web origin
-(for the supplied Caddy stack, `https://<SITE_ADDRESS>`) for production
-deployments. `APP_ORIGIN` is normalized to one HTTP(S) origin for both CORS
-and CSRF checks.
+`PUBLIC_URL` to the public HTTPS base origin and `APP_ORIGIN` to the public web
+origin, for example `https://reader.example.com`. `PUBLIC_URL` is also the base
+for WebSub callback URLs; WebSub stays inactive when it is unset. Hubs must use
+HTTPS, and the reverse proxy must route `/api/websub/callback/<token>` to the
+API. The callback token is a capability, so keep it out of proxy access logs.
+The API redacts it in its own request logs.
+
+### Environment variables
+
+Most variables are read by both the API and the worker. Compose passes the
+variables in `docker/docker-compose.yml`; if you run the services directly,
+pass the values in the process environment. The defaults below match
+`apps/api/src/env.ts`.
+
+**Server and proxy**
+
+| Variable          | Default                 | Purpose                                                                                                                                                         |
+| ----------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NODE_ENV`        | `development`           | Set to `production` in the supplied stack. Production sets Secure session cookies.                                                                              |
+| `API_PORT`        | `3000`                  | API listen port for direct runs. Compose maps host port `127.0.0.1:${API_PORT:-3000}` to container port `3000`.                                                 |
+| `API_HOST`        | `0.0.0.0`               | API bind address.                                                                                                                                               |
+| `APP_ORIGIN`      | `http://localhost:5173` | Exact browser origin for CORS and CSRF checks. Use the public HTTPS origin in production.                                                                       |
+| `PUBLIC_URL`      | unset                   | Public HTTPS origin for share and blogroll links and WebSub callbacks. Falls back to `APP_ORIGIN` for public links; WebSub stays off when unset.                |
+| `TRUSTED_PROXIES` | unset                   | Comma-separated proxy IP addresses or CIDRs whose `X-Forwarded-*` headers are trusted. Set it to your nginx or Caddy proxy; leave it unset for direct exposure. |
+| `SITE_ADDRESS`    | `localhost`             | Host name Caddy serves. Compose Caddy service only. Keep `APP_ORIGIN` in step with it.                                                                          |
+
+**Database (compose)**
+
+| Variable            | Default         | Purpose                                                                    |
+| ------------------- | --------------- | -------------------------------------------------------------------------- |
+| `DATABASE_URL`      | required by API | PostgreSQL connection URL. Compose builds it from the `POSTGRES_*` values. |
+| `POSTGRES_USER`     | `rss`           | Compose PostgreSQL user.                                                   |
+| `POSTGRES_PASSWORD` | `rss`           | Compose PostgreSQL password. Change it in production.                      |
+| `POSTGRES_DB`       | `rss`           | Compose PostgreSQL database name.                                          |
+
+**Authentication and security**
+
+| Variable           | Default  | Purpose                                                                                                                                |
+| ------------------ | -------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `SESSION_SECRET`   | required | Random secret of at least 16 characters (use 32 or more bytes). Signs search pagination cursors. Generate with `openssl rand -hex 32`. |
+| `SESSION_TTL_DAYS` | `30`     | Session lifetime in days. Changing your password revokes your other sessions.                                                          |
+| `SETUP_TOKEN`      | unset    | Optional one-time token required to register the first admin account. Remove it after setup.                                           |
+
+**Feeds, OPML, and quotas**
+
+| Variable                     | Default             | Purpose                                                                                                                       |
+| ---------------------------- | ------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `FEED_POLL_INTERVAL_SEC`     | `60`                | Worker wake interval in seconds. This gates the shortest effective poll interval.                                             |
+| `FEED_POLL_CONCURRENCY`      | `8`                 | Maximum feeds fetched at the same time.                                                                                       |
+| `MAX_FEED_BYTES`             | `16777216` (16 MiB) | Maximum feed document bytes for polling and the WebSub callback body limit. Also use it to size the reverse proxy body limit. |
+| `OPML_MAX_BYTES`             | `5242880` (5 MiB)   | Maximum OPML import size. The JSON request limit adds 64 KiB.                                                                 |
+| `MAX_SUBSCRIPTIONS_PER_USER` | `1000`              | Maximum active subscriptions per user.                                                                                        |
+| `MAX_FEEDS_PER_USER`         | `1000`              | Maximum distinct feeds a user may be the first to add while someone still follows them.                                       |
+| `MAX_CREATED_FEEDS_PER_USER` | `5000`              | Maximum feed rows one user may create in total, including orphans in the restore window.                                      |
+| `MAX_FOLDERS_PER_USER`       | `1000`              | Maximum folders per user. Manual folder creation and OPML import share this quota.                                            |
+
+**Web build**
+
+| Variable            | Default | Purpose                                                                        |
+| ------------------- | ------- | ------------------------------------------------------------------------------ |
+| `VITE_API_BASE_URL` | empty   | Build-time API base URL. Leave empty when the web app and API share an origin. |
+
+Compose-only and build-time variables in `.env.example`: `SITE_ADDRESS` is used
+by the compose Caddy service, and `VITE_API_BASE_URL` is read at web build
+time. The development compose file binds Postgres to `127.0.0.1:5432` only.
+
+### Security defaults worth knowing
+
+- Session tokens are stored as SHA-256 hashes in the database. Expired sessions
+  are deleted by the worker, and password changes revoke other sessions.
+- The server blocks private network targets for outbound fetches. Private or
+  local hosts are also dropped from feed links, images, favicons, enclosures,
+  and sanitized article HTML before the browser can load them.
+- WebSub hubs must use HTTPS. Callback tokens are redacted from API request
+  logs, and reverse proxy logs must keep them out too.
+- Public share pages, feeds, and blogroll responses send `Cache-Control: no-store`.
 
 ### The published image
 
@@ -162,6 +303,12 @@ script.
 ```bash
 */30 * * * * COMPOSE_DIR=/srv/mood /srv/mood/update-image.sh >> /var/log/mood-update.log 2>&1
 ```
+
+The script reloads a container named `nginx` by default. Set
+`NGINX_CONTAINER=<name>` for another nginx container. On the supplied Caddy
+stack use `NGINX_CONTAINER=` to skip the nginx step. Caddy normally resolves
+`api:3000` again on its own; if your Caddy setup caches the old API container
+address, reload or restart the `caddy` service after an update.
 
 ## Useful scripts
 
