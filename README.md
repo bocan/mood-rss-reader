@@ -121,6 +121,42 @@ SPA on `:3000`) and the feed worker. The supplied compose file binds the API
 port to `127.0.0.1` only, so LAN clients reach the app through the reverse
 proxy.
 
+### Postgres 18 volumes and upgrading from Postgres 17
+
+Both compose files use `postgres:18-alpine` and mount the named volume at
+`/var/lib/postgresql`. Postgres 18 keeps its data in a versioned directory under
+that path (`/var/lib/postgresql/18/docker`). Do not use the old
+`/var/lib/postgresql/data` mount path with the 18 image; it stops during
+startup.
+
+A volume created by `postgres:17-alpine` is not compatible with the 18 image in
+place. If you have an existing volume, stop the stack, dump the database with a
+temporary Postgres 17 container, remove the old volume, start the new stack, and
+restore the dump. These examples use the default production volume
+`rss-reader_db-data` and user `rss`. Change the volume name for the development
+volume (`rss-reader-dev_db-data-dev`) and set the database user and password
+from your `.env`.
+
+```bash
+docker compose -f docker/docker-compose.yml down
+docker run --rm -d --name mood-pg17 \
+  -e POSTGRES_PASSWORD=unused \
+  -v rss-reader_db-data:/var/lib/postgresql/data postgres:17-alpine
+until docker exec mood-pg17 pg_isready -U rss >/dev/null 2>&1; do sleep 1; done
+docker exec mood-pg17 pg_dumpall -U rss > mood-backup.sql
+docker rm -f mood-pg17
+docker volume rm rss-reader_db-data
+
+docker compose -f docker/docker-compose.yml up -d db
+docker compose -f docker/docker-compose.yml exec -T db psql -U rss -d rss < mood-backup.sql
+docker compose -f docker/docker-compose.yml up -d --build
+```
+
+For the development stack, replace the compose command with
+`docker compose -f docker/docker-compose.dev.yml` and use the development
+volume name. Keep `mood-backup.sql` until you verify the restored articles and
+accounts.
+
 ### Reverse proxy and public URLs
 
 The supplied compose stack puts Caddy in front of the API. Caddy terminates
