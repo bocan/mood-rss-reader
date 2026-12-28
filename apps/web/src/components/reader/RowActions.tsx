@@ -91,7 +91,7 @@ export function RowActions({
             variant="ghost"
             size="icon"
             aria-label="Article actions"
-            className="hidden size-8 pointer-coarse:inline-flex"
+            className="hidden size-11 pointer-coarse:inline-flex"
           >
             <MoreHorizontal className="size-4" />
           </Button>

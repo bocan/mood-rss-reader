@@ -40,7 +40,7 @@ export function RowMenu({
           variant="ghost"
           size="icon"
           aria-label={label}
-          className="size-6 shrink-0 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100 pointer-coarse:size-8 pointer-coarse:opacity-100"
+          className="size-6 shrink-0 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100 pointer-coarse:size-11 pointer-coarse:opacity-100"
         >
           <MoreHorizontal className="size-3.5" />
         </Button>

@@ -31,7 +31,7 @@ export function FeedSortMenu({
         <Button
           variant="ghost"
           size="icon"
-          className="size-6"
+          className="size-6 pointer-coarse:size-11"
           aria-label={`Sort feeds: ${label}`}
           title={`Sort feeds: ${label}`}
         >

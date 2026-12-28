@@ -58,7 +58,13 @@ export function SharePopover({ article }: { article: ArticleDetail }) {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="icon" aria-label="Share" title="Share">
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="Share"
+          title="Share"
+          className="pointer-coarse:size-11"
+        >
           <Share2 className={cn('size-4', article.shared && 'fill-primary text-primary')} />
         </Button>
       </PopoverTrigger>

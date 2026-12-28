@@ -76,7 +76,7 @@ describe.each(VIEWS)('%s row quick actions (#32)', (_name, View) => {
   test('touch screens get a menu with the same actions', () => {
     const { onSelect, onToggle } = renderView(View);
     const trigger = screen.getByRole('button', { name: 'Article actions' });
-    expect(trigger).toHaveClass('hidden', 'pointer-coarse:inline-flex');
+    expect(trigger).toHaveClass('hidden', 'size-11', 'pointer-coarse:inline-flex');
     // jsdom closes a Radix menu on the window blur that a first focus fires.
     trigger.focus();
     fireEvent.keyDown(trigger, { key: 'Enter' });
