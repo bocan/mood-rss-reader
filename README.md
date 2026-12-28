@@ -14,16 +14,20 @@ each other.
 ## Why you might like it
 
 - **Reading first.** Three list layouts (cards, list, magazine), comfortable
-  and compact densities, and three article views: a clean readability
-  extraction, the feed's own content, or the full web page. Long-form text is
-  set in a proper serif at a readable measure.
-- **Your keyboard works.** `j`/`k` through articles, `s` to star, `a` to mark
-  a view read, `/` to search, `?` for the full shortcut overlay. The mouse is
-  optional.
+  and compact densities, and article views that fit the piece: Feed (the
+  feed's own content), Extracted (a clean readability copy), Web (the full
+  page), or Automatic to choose Feed or Extracted per article. Long-form text
+  is set in a proper serif at a readable measure.
+- **Your keyboard works.** `j`/`k` through articles, `m` toggle read, `s`
+  star, `a` mark all read in the current view, `/` search, `?` full shortcut
+  overlay. The mouse is optional.
 - **Fast, honest search.** Postgres full-text search across everything you
   are subscribed to, with phrase and exclusion syntax, ranked sensibly. Save
   a search to the sidebar, and let rules mark read or star new articles for
   you.
+- **It can tell you when something arrives.** Optional webhook notifications
+  for every new article, or only Must read feeds, with quiet hours and a test
+  button. Open tabs update live when WebSub or polling finds posts.
 - **It respects your attention.** Unread-only mode, mark-all-read that does
   what it says with Undo, per-feed controls (custom titles, Skim / Must read
   attention levels, hide from All Items), and folders and subfolders that
@@ -383,6 +387,10 @@ the worker fetch each feed a single time regardless of how many people subscribe
 - [x] Keyset pagination + infinite scroll
 - [x] HTML sanitization of article content
 - [x] PWA / offline support
+- [x] PWA share target and desktop bookmarklet
+- [x] Phone list-first navigation with remembered scope
+- [x] Live open-tab updates over SSE
+- [x] New-article webhook notifications (all feeds or Must read, quiet hours)
 - [x] Per-user settings + themes
 - [x] Admin, invites, and multi-user management
 
@@ -420,6 +428,23 @@ spec in [`docs/design-specs`](docs/design-specs).
       pages carry a proper `h-card` with `rel="me"` links (so Mastodon can
       show them as verified), shares marked up as bookmarks, and blogroll
       discovery.
+
+### Notifications, mobile, and polish
+
+- [x] **New-article webhook notifications** ([SPEC-027](docs/design-specs/027-new-article-notifications.md)):
+      per-user webhook target, Off / Must read / All feeds modes, quiet
+      hours, test and remove controls, and rule-aware dedupe.
+- [x] **Share target and bookmarklet** ([SPEC-028](docs/design-specs/028-pwa-share-target-bookmarklet.md)):
+      share a page to the installed PWA on a phone, or use the desktop
+      bookmarklet in Settings, to open a prefilled subscription.
+- [x] **Live open tabs** ([SPEC-029](docs/design-specs/029-realtime-open-tab-events.md)):
+      WebSub and poller updates arrive over SSE, refreshing counts and the
+      new-article banner without moving the list.
+- [x] **Phones open on the article list** ([SPEC-030](docs/design-specs/030-phone-start-on-list.md)):
+      the feed picker is one Feeds tap away, and the last scope is remembered.
+- [x] **Automatic article view** ([SPEC-031](docs/design-specs/031-automatic-article-view-choice.md)):
+      Auto is a real switch option with the resolved view shown, and a
+      manual pick can return to Auto for the open article.
 
 ## What's coming
 
