@@ -336,6 +336,29 @@ describe('feed filter and collapse all', () => {
     expect(screen.getByRole('button', { name: 'Feed 5' })).toBeInTheDocument();
   });
 
+  test('unread only keeps the parent of the active child folder visible', () => {
+    setFoldersExpanded(['d1'], true);
+    const qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+    qc.setQueryData(['folders'], { items: [folder('d1', 'Tech'), folder('d2', 'Python', 'd1')] });
+    qc.setQueryData(['feeds'], { items: [] });
+    render(
+      <QueryClientProvider client={qc}>
+        <FolderTree
+          activeFolderId="d2"
+          onSelectFeed={vi.fn()}
+          onSelectFolder={vi.fn()}
+          countByFeed={new Map()}
+          sort="name"
+          hideRead
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByRole('button', { name: 'Tech' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Python' })).toBeInTheDocument();
+    expect(screen.queryByText(/All caught up/)).toBeNull();
+  });
+
   test('a match shows in unread only mode too, and no match says so', () => {
     renderMany([...many(10), { ...tech, folderId: null }], true);
     fireEvent.change(filterBox(), { target: { value: 'nothing like this' } });

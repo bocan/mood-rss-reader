@@ -243,9 +243,11 @@ export function FolderTree({
   const feedsIn = (folderId: string | null) =>
     subs.filter((s) => s.folderId === folderId && feedVisible(s)).sort(byFeed);
   // A folder is shown while it (or a child folder) still has a visible feed, or
-  // it is the folder currently in view.
+  // it is the active folder or the active folder's parent, so the active child
+  // stays reachable in unread-only mode.
+  const activeFolderParentId = folders.find((f) => f.id === activeFolderId)?.parentId ?? null;
   const folderHasVisible = (id: string): boolean =>
-    (!query && (!hideRead || id === activeFolderId)) ||
+    (!query && (!hideRead || id === activeFolderId || id === activeFolderParentId)) ||
     feedsIn(id).length > 0 ||
     folders.some((c) => c.parentId === id && feedsIn(c.id).length > 0);
   const openFolders = query ? new Set(folders.map((f) => f.id)) : expanded;
