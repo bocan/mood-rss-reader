@@ -92,6 +92,7 @@ each other unless noted.
 | 026 | IndieWeb identity (h-card, rel="me", bookmarks) | 019, 020      | Done   |
 | 027 | New-article webhook notifications               | 021, 022, 025 | Done   |
 | 028 | PWA share target and subscribe bookmarklet      | 013, 023      | Done   |
+| 029 | Realtime feed events for open tabs              | 021, 027      | Done   |
 
 ## Scope summary
 
@@ -174,3 +175,7 @@ each other unless noted.
   entry to `/subscribe` with URL/title/text parsing and auto-submit, login
   return that preserves the shared target, and a desktop bookmarklet in
   Settings.
+- **029 Realtime feed events for open tabs** - Postgres NOTIFY and an
+  authenticated SSE stream deliver feed updates from both WebSub and the
+  worker poller; open tabs invalidate counts, feeds, and the new-article
+  banner without moving the list, with polling as fallback.
