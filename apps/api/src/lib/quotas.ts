@@ -1,14 +1,15 @@
 import { and, count, eq, exists, ne, or, sql } from 'drizzle-orm';
 import { db, type Database } from '../db/index.js';
-import { feeds, subscriptions } from '../db/schema.js';
+import { feeds, folders, subscriptions } from '../db/schema.js';
 import { env } from '../env.js';
 import { deleteFeedIfUnused } from './feed-cleanup.js';
 import type { Tx } from './ordering.js';
 
 export const TOO_MANY_SUBSCRIPTIONS = 'too_many_subscriptions';
 export const TOO_MANY_FEEDS = 'too_many_feeds';
+export const TOO_MANY_FOLDERS = 'too_many_folders';
 
-type QuotaCode = typeof TOO_MANY_SUBSCRIPTIONS | typeof TOO_MANY_FEEDS;
+type QuotaCode = typeof TOO_MANY_SUBSCRIPTIONS | typeof TOO_MANY_FEEDS | typeof TOO_MANY_FOLDERS;
 
 export interface QuotaError {
   error: QuotaCode;
@@ -23,7 +24,9 @@ function quotaError(code: QuotaCode): QuotaError {
   const message =
     code === TOO_MANY_SUBSCRIPTIONS
       ? `You can follow up to ${env.MAX_SUBSCRIPTIONS_PER_USER} feeds`
-      : `You can add up to ${env.MAX_FEEDS_PER_USER} feeds`;
+      : code === TOO_MANY_FEEDS
+        ? `You can add up to ${env.MAX_FEEDS_PER_USER} feeds`
+        : `You can create up to ${env.MAX_FOLDERS_PER_USER} folders`;
   return { error: code, message, statusCode: 400 };
 }
 
@@ -46,6 +49,14 @@ async function countUserSubscriptions(reader: Reader, userId: string): Promise<n
     .select({ value: count() })
     .from(subscriptions)
     .where(eq(subscriptions.userId, userId));
+  return row?.value ?? 0;
+}
+
+async function countUserFolders(reader: Reader, userId: string): Promise<number> {
+  const [row] = await reader
+    .select({ value: count() })
+    .from(folders)
+    .where(eq(folders.userId, userId));
   return row?.value ?? 0;
 }
 
@@ -135,10 +146,20 @@ export async function feedQuotaError(
 }
 
 /**
- * Run a write to the user's subscriptions in a transaction, and roll it back
- * with a QuotaExceededError when it takes the user over a quota. A lock per
- * user makes parallel requests wait for each other, so they cannot all pass on
- * the same count. Keep slow work, such as a fetch, out of `run`.
+ * Null when the user may create another folder, else the route error. An
+ * early check; withUserQuota is the real limit.
+ */
+export async function folderQuotaError(userId: string): Promise<QuotaError | null> {
+  if ((await countUserFolders(db, userId)) < env.MAX_FOLDERS_PER_USER) return null;
+  return quotaError(TOO_MANY_FOLDERS);
+}
+
+/**
+ * Run a write to the user's subscriptions, feeds, or folders in a transaction,
+ * and roll it back with a QuotaExceededError when it takes the user over a
+ * quota. A lock per user makes parallel requests wait for each other, so they
+ * cannot all pass on the same count. Keep slow work, such as a fetch, out of
+ * `run`.
  *
  * Only a write that raises a count can fail. A user who is over a limit that
  * was lowered later can still move, restore or skip without an error.
@@ -150,9 +171,11 @@ export async function withUserQuota<T>(userId: string, run: (tx: Tx) => Promise<
     );
     const subscriptionsBefore = await countUserSubscriptions(tx, userId);
     const feedsBefore = await countUserCreatedFeeds(tx, userId);
+    const foldersBefore = await countUserFolders(tx, userId);
     const result = await run(tx);
     const subscriptionsAfter = await countUserSubscriptions(tx, userId);
     const feedsAfter = await countUserCreatedFeeds(tx, userId);
+    const foldersAfter = await countUserFolders(tx, userId);
     if (
       subscriptionsAfter > subscriptionsBefore &&
       subscriptionsAfter > env.MAX_SUBSCRIPTIONS_PER_USER
@@ -161,6 +184,9 @@ export async function withUserQuota<T>(userId: string, run: (tx: Tx) => Promise<
     }
     if (feedsAfter > feedsBefore && feedsAfter > env.MAX_FEEDS_PER_USER) {
       throw new QuotaExceededError(TOO_MANY_FEEDS);
+    }
+    if (foldersAfter > foldersBefore && foldersAfter > env.MAX_FOLDERS_PER_USER) {
+      throw new QuotaExceededError(TOO_MANY_FOLDERS);
     }
     return result;
   });

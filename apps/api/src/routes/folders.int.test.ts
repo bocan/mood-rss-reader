@@ -1,9 +1,10 @@
 import { and, asc, eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'vitest';
 import { buildApp } from '../app.js';
 import { db } from '../db/index.js';
 import { folders, subscriptions } from '../db/schema.js';
+import { env } from '../env.js';
 import {
   loginAs,
   resetDb,
@@ -22,8 +23,13 @@ beforeAll(async () => {
 afterAll(async () => {
   await app.close();
 });
+const defaultMaxFolders = env.MAX_FOLDERS_PER_USER;
+
 beforeEach(async () => {
   await resetDb();
+});
+afterEach(() => {
+  env.MAX_FOLDERS_PER_USER = defaultMaxFolders;
 });
 
 const patchFolder = (cookie: string, id: string, body: Record<string, unknown>) =>
@@ -70,6 +76,40 @@ test('creates a subfolder under a root folder, last in its scope (#28)', async (
 
   // A new root folder goes after the existing one, not tied with it at 0.
   expect((await createFolder(cookie, { name: 'News' })).json().position).toBe(1);
+});
+
+test('blocks creating folders over the per-user folder quota', async () => {
+  env.MAX_FOLDERS_PER_USER = 1;
+  const user = await seedUser();
+  const existing = await seedFolder(user.id, { name: 'One' });
+  const cookie = await loginAs(user);
+
+  const res = await createFolder(cookie, { name: 'Two' });
+  expect(res.statusCode).toBe(400);
+  expect(res.json()).toEqual({
+    error: 'too_many_folders',
+    message: 'You can create up to 1 folders',
+    statusCode: 400,
+  });
+  const rows = await db.select().from(folders).where(eq(folders.userId, user.id));
+  expect(rows).toHaveLength(1);
+  expect(rows[0]!.id).toBe(existing.id);
+});
+
+test('parallel folder creates cannot exceed the quota', async () => {
+  env.MAX_FOLDERS_PER_USER = 2;
+  const user = await seedUser();
+  const cookie = await loginAs(user);
+
+  const results = await Promise.all(
+    [1, 2, 3, 4, 5].map((i) => createFolder(cookie, { name: `Folder ${i}` })),
+  );
+  expect(results.filter((r) => r.statusCode === 201)).toHaveLength(2);
+  for (const refused of results.filter((r) => r.statusCode !== 201)) {
+    expect(refused.statusCode).toBe(400);
+    expect(refused.json()).toMatchObject({ error: 'too_many_folders' });
+  }
+  expect(await db.select().from(folders).where(eq(folders.userId, user.id))).toHaveLength(2);
 });
 
 test('creating a folder rejects a nested or foreign parent', async () => {

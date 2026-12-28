@@ -17,6 +17,7 @@ import { outboundRateLimit } from '../lib/outbound-rate-limit.js';
 import {
   dropNewFeedIfUnused,
   feedQuotaError,
+  folderQuotaError,
   subscriptionQuotaError,
   withUserQuota,
 } from '../lib/quotas.js';
@@ -621,7 +622,10 @@ export async function feedRoutes(app: FastifyInstance): Promise<void> {
         return reply.code(400).send({ error: 'invalid_parent', message, statusCode: 400 });
       }
     }
-    const folder = await db.transaction(async (tx) => {
+    const quota = await folderQuotaError(userId);
+    if (quota) return reply.code(400).send(quota);
+
+    const folder = await withUserQuota(userId, async (tx) => {
       const [row] = await tx
         .insert(folders)
         .values({ userId, name: input.name, parentId })
