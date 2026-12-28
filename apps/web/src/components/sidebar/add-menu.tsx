@@ -35,7 +35,7 @@ export function AddMenu({
         <Button
           variant="ghost"
           size="icon"
-          className="size-6"
+          className="size-6 pointer-coarse:size-11"
           aria-label="Add"
           title="Add a feed, a folder, or an OPML file"
         >

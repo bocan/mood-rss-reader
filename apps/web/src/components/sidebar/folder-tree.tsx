@@ -488,7 +488,7 @@ export function FolderTree({
           ) : (
             <button
               onClick={() => setCreating(true)}
-              className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-accent"
+              className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-accent pointer-coarse:min-h-[44px]"
             >
               <Plus className="size-3.5" /> New folder
             </button>
@@ -678,7 +678,7 @@ function FolderNode(props: FolderNodeProps) {
               ? 'Collapse folder (Alt-click: collapse all folders)'
               : 'Expand folder (Alt-click: expand all folders)'
           }
-          className="shrink-0 rounded text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="shrink-0 rounded text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:inline-flex pointer-coarse:size-11 pointer-coarse:items-center pointer-coarse:justify-center"
         >
           {expanded ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
         </button>
@@ -702,7 +702,7 @@ function FolderNode(props: FolderNodeProps) {
           <button
             onClick={props.onSelect}
             onDoubleClick={() => props.setEditing({ kind: 'folder', id: folder.id })}
-            className="min-w-0 flex-1 truncate text-left"
+            className="min-w-0 flex-1 truncate text-left pointer-coarse:flex pointer-coarse:min-h-[44px] pointer-coarse:items-center"
           >
             {folder.name}
           </button>
@@ -964,7 +964,7 @@ function FeedNode({
             // As on a folder (#48).
             onDoubleClick={onRename}
             className={cn(
-              'flex min-w-0 flex-1 items-center gap-1.5 truncate text-left',
+              'flex min-w-0 flex-1 items-center gap-1.5 truncate text-left pointer-coarse:min-h-[44px]',
               // Firehose feeds (SPEC-022) sit back; precious ones lean in.
               sub.attention === 'firehose' && 'text-muted-foreground',
             )}

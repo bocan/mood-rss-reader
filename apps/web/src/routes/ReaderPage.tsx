@@ -559,7 +559,7 @@ export function ReaderPage() {
   const navItem = (active: boolean) =>
     cn(
       // >=44px hit area on phones for comfortable touch targets (SPEC-013).
-      'flex w-full items-center gap-2 rounded-md px-2 py-2.5 text-left md:py-1.5',
+      'flex w-full items-center gap-2 rounded-md px-2 py-2.5 text-left md:py-1.5 pointer-coarse:min-h-[44px]',
       active ? 'bg-accent font-medium' : 'text-muted-foreground hover:bg-accent',
     );
 
@@ -695,20 +695,20 @@ export function ReaderPage() {
         {me?.role === 'admin' && (
           <Link
             to="/admin"
-            className="flex items-center gap-2 rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:bg-accent"
+            className="flex items-center gap-2 rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:bg-accent pointer-coarse:min-h-[44px]"
           >
             <Shield className="size-3.5" /> Administration
           </Link>
         )}
         <Link
           to="/settings"
-          className="flex items-center gap-2 rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:bg-accent"
+          className="flex items-center gap-2 rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:bg-accent pointer-coarse:min-h-[44px]"
         >
           <Settings className="size-3.5" /> Settings
         </Link>
         <button
           onClick={() => setOverlayOpen(true)}
-          className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:bg-accent"
+          className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:bg-accent pointer-coarse:min-h-[44px]"
         >
           <Keyboard className="size-3.5" /> Shortcuts
           <kbd className="ml-auto rounded border bg-muted px-1 font-mono">?</kbd>
@@ -741,7 +741,7 @@ export function ReaderPage() {
           variant="ghost"
           size="icon"
           aria-label="Back to feeds"
-          className="-ml-1 shrink-0"
+          className="-ml-1 shrink-0 pointer-coarse:size-11"
           onClick={backToFeeds}
         >
           <ChevronLeft />
@@ -772,6 +772,7 @@ export function ReaderPage() {
         <Button
           variant="ghost"
           size="icon"
+          className="pointer-coarse:size-11"
           aria-label="Fetch all feeds now"
           title="Fetch all feeds now (r)"
           disabled={fetchingFeeds}
@@ -892,7 +893,7 @@ export function ReaderPage() {
         <Button
           variant="ghost"
           size="icon"
-          className="hidden md:inline-flex"
+          className="hidden md:inline-flex pointer-coarse:size-11"
           aria-label={collapsed ? 'Show sidebar' : 'Hide sidebar'}
           aria-expanded={!collapsed}
           onClick={toggleSidebar}

@@ -22,6 +22,7 @@ export function ArticleStepper({
       <Button
         variant="ghost"
         size="icon"
+        className="pointer-coarse:size-11"
         aria-label="Previous article"
         title="Previous article (k)"
         disabled={!hasPrev}
@@ -32,6 +33,7 @@ export function ArticleStepper({
       <Button
         variant="ghost"
         size="icon"
+        className="pointer-coarse:size-11"
         aria-label="Next article"
         title="Next article (j)"
         disabled={!hasNext}

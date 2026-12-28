@@ -230,7 +230,7 @@ export function ReadingPane({
                     aria-pressed={view === v}
                     title={VIEW_TITLES[v]}
                     className={cn(
-                      'rounded px-3 py-1 text-sm',
+                      'inline-flex items-center justify-center rounded px-3 py-1 text-sm pointer-coarse:min-h-[44px]',
                       view === v
                         ? 'bg-primary text-primary-foreground'
                         : 'text-muted-foreground hover:text-foreground',
@@ -254,6 +254,7 @@ export function ReadingPane({
               <Button
                 variant="ghost"
                 size="icon"
+                className="pointer-coarse:size-11"
                 aria-label={article.read ? 'Mark unread' : 'Mark read'}
                 title={article.read ? 'Read. Mark unread (u)' : 'Unread. Mark read (m)'}
                 onClick={toggleRead}
@@ -268,6 +269,7 @@ export function ReadingPane({
               <Button
                 variant="ghost"
                 size="icon"
+                className="pointer-coarse:size-11"
                 aria-label={article.starred ? 'Unstar' : 'Star'}
                 // SPEC-024: say what a star does, so the contract is found.
                 title={

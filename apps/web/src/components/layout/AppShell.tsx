@@ -112,7 +112,12 @@ export function AppShell({
           {phoneMenu && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" aria-label="More actions" className="lg:hidden">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="More actions"
+                  className="lg:hidden pointer-coarse:size-11"
+                >
                   <MoreVertical />
                 </Button>
               </DropdownMenuTrigger>
