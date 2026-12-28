@@ -17,6 +17,7 @@ import {
   sanitizeArticleHtml,
 } from './sanitize.js';
 import { dispatchNewArticleNotifications } from './notifications.js';
+import { publishFeedArticles } from './feed-events.js';
 import { findRenamedEntries } from './renamed-entries.js';
 import { applyFilterRules, type RuleArticle } from './rules.js';
 import { toSafeHttpUrl } from './safe-url.js';
@@ -710,6 +711,9 @@ export async function storeNewArticles(feedId: string, rows: NewArticleInsert[])
   // pushes both come through here, so both get them.
   const inserted = written.filter((r) => r.inserted);
   await applyFilterRules(feedId, inserted);
+  // Publish before notification webhooks so open tabs update at once even if
+  // a delivery target is slow. Both polling and WebSub come through here.
+  if (inserted.length > 0) await publishFeedArticles(feedId, inserted.length);
   // Notifications run after rules so a rule that marks an article read wins.
   await dispatchNewArticleNotifications(feedId, inserted);
 }

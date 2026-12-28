@@ -1,12 +1,18 @@
 import { Navigate, Route, Routes, useLocation } from 'react-router';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { useSession } from '@/lib/auth';
+import { useLiveEvents } from '@/lib/live-events';
 import { loginRedirectPath, postLoginPath } from '@/lib/login-redirect';
 import { AdminPage } from '@/routes/AdminPage';
 import { LoginPage } from '@/routes/LoginPage';
 import { ReaderPage } from '@/routes/ReaderPage';
 import { ResetPasswordPage } from '@/routes/ResetPasswordPage';
 import { SettingsPage } from '@/routes/SettingsPage';
+
+function LiveEventsBridge() {
+  useLiveEvents();
+  return null;
+}
 
 export function App() {
   // isPending, not isLoading: while the persisted cache restores, the session
@@ -44,6 +50,7 @@ export function App() {
 
   return (
     <ErrorBoundary resetKey={`${location.pathname}${location.search}`}>
+      {user && <LiveEventsBridge key={user.id} />}
       <Routes>
         <Route path="/login" element={user ? <Navigate to={next} replace /> : <LoginPage />} />
         <Route path="/register" element={user ? <Navigate to={next} replace /> : <LoginPage />} />

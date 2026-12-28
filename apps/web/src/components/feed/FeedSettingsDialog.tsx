@@ -300,7 +300,7 @@ export function FeedSettingsDialog({
                   className="mr-1 inline-block size-2 rounded-full bg-primary align-baseline"
                   aria-hidden="true"
                 />
-                Realtime via WebSub
+                Realtime via WebSub; open tabs update live
                 {sub.websubLeaseExpiresAt
                   ? ` (lease renews ${new Date(sub.websubLeaseExpiresAt).toLocaleDateString()})`
                   : ''}

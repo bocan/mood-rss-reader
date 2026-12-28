@@ -398,7 +398,7 @@ spec in [`docs/design-specs`](docs/design-specs).
       a "who I read" page with an importable OPML twin.
 - [x] **Realtime delivery via WebSub** ([SPEC-021](docs/design-specs/021-websub-realtime.md)):
       new posts arrive in seconds when a feed offers a hub; polite polling
-      otherwise.
+      otherwise. Open tabs update counts and the new-article banner live.
 - [x] **Attention levels** ([SPEC-022](docs/design-specs/022-attention-tiers.md)):
       mark a feed Skim (no unread guilt, ever) or Must read (never miss a
       post).
