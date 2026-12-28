@@ -1,6 +1,12 @@
 import { z } from 'zod';
 import { ATTENTION_TIERS, SORT_ORDERS } from '../types.js';
 
+/**
+ * Maximum search results returned for one query. Rank-ordered keyset
+ * pagination re-scans the match set per page, so search depth is capped.
+ */
+export const SEARCH_RESULT_CAP = 500;
+
 export const articleQuerySchema = z.object({
   /** Restrict to a single feed subscription. */
   feedId: z.uuid().optional(),

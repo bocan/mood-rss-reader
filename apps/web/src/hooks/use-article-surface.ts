@@ -35,6 +35,8 @@ export interface ArticleSurface {
   showNew: () => void;
   hasNextPage: boolean;
   isFetchingNextPage: boolean;
+  /** Search stopped at SEARCH_RESULT_CAP while more matches exist. */
+  capped: boolean;
   focusedId: string | null;
   setFocusedId: (id: string | null) => void;
   focusNext: () => void;
@@ -77,6 +79,7 @@ export function useArticleSurface(
   } = useArticles(filters);
 
   const items = useMemo(() => data?.pages.flatMap((p) => p.items) ?? [], [data]);
+  const capped = data?.pages.some((p) => p.capped === true) ?? false;
   // Server time of the first page: nothing stored after it is on screen.
   const asOf = data?.pages[0]?.asOf ?? null;
   const newCount = useNewArticleCount(filters, asOf);
@@ -233,6 +236,7 @@ export function useArticleSurface(
     },
     hasNextPage,
     isFetchingNextPage,
+    capped,
     focusedId,
     setFocusedId,
     focusNext: () => moveFocus(1),

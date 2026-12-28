@@ -1,6 +1,7 @@
-import { X } from 'lucide-react';
+import { Info, X } from 'lucide-react';
 import type { Ref } from 'react';
 import { Button } from '@/components/ui/button';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 
 /**
@@ -68,6 +69,40 @@ export function SearchField({
   );
 }
 
+const syntax = 'rounded bg-muted px-1 font-mono text-xs text-foreground';
+
+/** Short syntax help for the full-text search box. */
+export function SearchTips() {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button variant="ghost" size="sm" className="h-7 px-2 text-muted-foreground">
+          <Info className="size-3.5" /> Search tips
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        aria-label="Search tips"
+        align="end"
+        className="w-80 max-w-[calc(100vw-2rem)]"
+      >
+        <ul className="space-y-2 text-sm text-muted-foreground">
+          <li>
+            <code className={syntax}>"exact phrase"</code> matches the words together, in that
+            order.
+          </li>
+          <li>
+            <code className={syntax}>-word</code> leaves out articles with that word.
+          </li>
+          <li>
+            <code className={syntax}>word OR other</code> matches either word.
+          </li>
+          <li>Search results are sorted by relevance, not by date.</li>
+        </ul>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 /**
  * Says what a search covers (#33): the query, the scope, and the unread-only
  * filter, with a way to widen it to every feed and a way to end it.
@@ -96,12 +131,13 @@ export function SearchScope({
         <span className="font-medium">{allFeeds ? 'all feeds' : scope}</span>
         {unreadOnly && <span className="text-muted-foreground"> (unread only)</span>}
       </p>
-      <div className="flex items-center gap-1">
+      <div className="flex flex-wrap items-center gap-1">
         {!allFeeds && (
           <Button variant="link" size="sm" className="h-auto p-0" onClick={onSearchAll}>
             Search all feeds
           </Button>
         )}
+        <SearchTips />
         <Button variant="ghost" size="sm" className="h-7 px-2" onClick={onClear}>
           <X className="size-3.5" /> Clear
         </Button>

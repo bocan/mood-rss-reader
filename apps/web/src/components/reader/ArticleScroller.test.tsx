@@ -3,6 +3,19 @@ import { expect, test } from 'vitest';
 import { surfaceStub } from '../../../test/surface-stub';
 import { ArticleScroller } from './ArticleScroller';
 
+const article = {
+  id: 'a1',
+  feedId: 'f1',
+  title: 'A title',
+  url: null,
+  author: null,
+  summary: null,
+  imageUrl: null,
+  publishedAt: null,
+  read: false,
+  starred: false,
+};
+
 test('new articles wait behind a bar, which loads them on a click (#30)', () => {
   const s = surfaceStub({ newCount: 3 });
   const { rerender } = render(<ArticleScroller surface={s}>{null}</ArticleScroller>);
@@ -38,4 +51,21 @@ test('a load error offers Try again, which refetches (#15)', () => {
   expect(screen.getByText('Could not load the articles.')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
   expect(s.retry).toHaveBeenCalledOnce();
+});
+
+test('a capped search explains the cap instead of showing End of list', () => {
+  render(
+    <ArticleScroller surface={surfaceStub({ items: [article], capped: true })}>
+      {null}
+    </ArticleScroller>,
+  );
+  expect(
+    screen.getByText('Showing the first 500 results. Narrow your search to see more.'),
+  ).toBeInTheDocument();
+  expect(screen.queryByText('End of list')).not.toBeInTheDocument();
+});
+
+test('a normal list still shows End of list', () => {
+  render(<ArticleScroller surface={surfaceStub({ items: [article] })}>{null}</ArticleScroller>);
+  expect(screen.getByText('End of list')).toBeInTheDocument();
 });
