@@ -98,16 +98,14 @@ test('a foreign folder or an unfollowed feed is refused', async () => {
 
 test(`a user may save up to ${MAX_SAVED_SEARCHES} searches`, async () => {
   const { user, cookie } = await me();
-  await db
-    .insert(savedSearches)
-    .values(
-      Array.from({ length: MAX_SAVED_SEARCHES }, (_, i) => ({
-        userId: user.id,
-        name: `s${i}`,
-        q: 'q',
-        position: i,
-      })),
-    );
+  await db.insert(savedSearches).values(
+    Array.from({ length: MAX_SAVED_SEARCHES }, (_, i) => ({
+      userId: user.id,
+      name: `s${i}`,
+      q: 'q',
+      position: i,
+    })),
+  );
   const res = await call('POST', '/api/searches', cookie, { name: 'one more', q: 'q' });
   expect(res.statusCode).toBe(400);
   expect(res.json().error).toBe('too_many_searches');
@@ -126,6 +124,50 @@ test('rename, and a move renumbers the list', async () => {
   const after = await list(cookie);
   expect(after.map((s: { name: string }) => s.name)).toEqual(['c', 'Alpha', 'b']);
   expect(after.map((s: { position: number }) => s.position)).toEqual([0, 1, 2]);
+});
+
+test('edit changes the query and scope, and refuses a foreign scope', async () => {
+  const { user, cookie } = await me();
+  const folder = await seedFolder(user.id, { name: 'Tech' });
+  const feed = await seedFeed();
+  await seedSubscription(user.id, feed.id);
+  const created = (
+    await call('POST', '/api/searches', cookie, { name: 'n', q: 'old', feedId: feed.id })
+  ).json();
+
+  const res = await call('PATCH', `/api/searches/${created.id}`, cookie, {
+    name: 'New',
+    q: 'new',
+    feedId: null,
+    folderId: folder.id,
+    starred: true,
+    unread: true,
+  });
+  expect(res.statusCode).toBe(200);
+  expect(res.json()).toMatchObject({
+    name: 'New',
+    q: 'new',
+    feedId: null,
+    folderId: folder.id,
+    starred: true,
+    unread: true,
+  });
+  expect((await list(cookie))[0]).toMatchObject({ q: 'new', folderId: folder.id });
+
+  const other = await seedUser();
+  const theirFolder = await seedFolder(other.id);
+  const badFolder = await call('PATCH', `/api/searches/${created.id}`, cookie, {
+    folderId: theirFolder.id,
+  });
+  expect(badFolder.statusCode).toBe(400);
+  expect(badFolder.json().error).toBe('invalid_scope');
+
+  const unfollowed = await seedFeed();
+  const badFeed = await call('PATCH', `/api/searches/${created.id}`, cookie, {
+    feedId: unfollowed.id,
+  });
+  expect(badFeed.statusCode).toBe(400);
+  expect(badFeed.json().error).toBe('invalid_scope');
 });
 
 test("another user's search is not found, to read, change or delete", async () => {

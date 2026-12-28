@@ -8,10 +8,13 @@ export const MAX_FILTER_RULES = 100;
 /** "Run on existing articles" checks this many in-scope articles per batch. */
 export const RULE_APPLY_BATCH_SIZE = 5000;
 
+const savedSearchName = z.string().trim().min(1).max(60);
+const savedSearchQuery = z.string().trim().min(1).max(200);
+
 /** POST /searches body: a name, the query, and the scope at save time. */
 export const createSavedSearchSchema = z.object({
-  name: z.string().trim().min(1).max(60),
-  q: z.string().trim().min(1).max(200),
+  name: savedSearchName,
+  q: savedSearchQuery,
   feedId: z.uuid().nullable().optional(),
   folderId: z.uuid().nullable().optional(),
   starred: z.boolean().default(false),
@@ -22,11 +25,16 @@ export type CreateSavedSearchInput = z.infer<typeof createSavedSearchSchema>;
 /** PATCH /searches/:id body. */
 export const updateSavedSearchSchema = z
   .object({
-    name: z.string().trim().min(1).max(60).optional(),
+    name: savedSearchName.optional(),
+    q: savedSearchQuery.optional(),
+    feedId: z.uuid().nullable().optional(),
+    folderId: z.uuid().nullable().optional(),
+    starred: z.boolean().optional(),
+    unread: z.boolean().nullable().optional(),
     position: z.number().int().nonnegative().optional(),
   })
-  .refine((v) => v.name !== undefined || v.position !== undefined, {
-    message: 'Provide a name or a position',
+  .refine((v) => Object.values(v).some((x) => x !== undefined), {
+    message: 'Provide at least one field to update',
   });
 export type UpdateSavedSearchInput = z.infer<typeof updateSavedSearchSchema>;
 

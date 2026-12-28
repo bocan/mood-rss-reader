@@ -27,9 +27,19 @@ describe('createSavedSearchSchema', () => {
   });
 });
 
-test('updateSavedSearchSchema needs a name or a position', () => {
+test('updateSavedSearchSchema needs at least one field, and accepts query and scope edits', () => {
   expect(updateSavedSearchSchema.safeParse({}).success).toBe(false);
   expect(updateSavedSearchSchema.safeParse({ position: 2 }).success).toBe(true);
+  expect(
+    updateSavedSearchSchema.safeParse({
+      q: 'new query',
+      feedId: null,
+      folderId: '123e4567-e89b-12d3-a456-426614174000',
+      starred: true,
+      unread: null,
+    }).success,
+  ).toBe(true);
+  expect(updateSavedSearchSchema.safeParse({ q: '  ' }).success).toBe(false);
 });
 
 describe('createRuleSchema', () => {
