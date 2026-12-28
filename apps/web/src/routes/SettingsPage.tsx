@@ -37,6 +37,7 @@ import { identityInput, useProfile, useUpdateProfile } from '@/lib/profile';
 import { installPlatform, useInstallPrompt } from '@/lib/pwa';
 import { READING_SIZE_LABELS, READING_WIDTH_LABELS } from '@/lib/reading-format';
 import { useSettings } from '@/lib/settings';
+import { bookmarkletHref } from '@/lib/share-target';
 import { SORT_LABELS } from '@/lib/sort-order';
 import { cn } from '@/lib/utils';
 import { VIEW_LABELS } from '@/lib/view-labels';
@@ -824,6 +825,73 @@ export function InstallAppSection() {
   );
 }
 
+/** Desktop bookmarklet and mobile share-sheet explanation. */
+export function ShareTargetSection() {
+  const href = bookmarkletHref(window.location.origin);
+  const [copied, setCopied] = useState(false);
+  const [manual, setManual] = useState(false);
+  const field = useRef<HTMLInputElement>(null);
+  const link = useRef<HTMLAnchorElement>(null);
+
+  // React blocks javascript: URLs in JSX href props. Set the bookmarklet's href
+  // through the DOM so it can still be dragged to the bookmarks bar.
+  useEffect(() => {
+    link.current?.setAttribute('href', href);
+  }, [href]);
+
+  async function copy() {
+    try {
+      if (!navigator.clipboard) throw new Error('no clipboard');
+      await navigator.clipboard.writeText(href);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      field.current?.focus();
+      field.current?.select();
+      setManual(true);
+    }
+  }
+
+  return (
+    <section className="space-y-3 rounded-lg border p-4">
+      <h2 className="font-medium">Share to Mood Reader</h2>
+      <p className="text-sm text-muted-foreground">
+        On a phone, install Mood Reader and choose it in the browser or app share sheet. On a
+        desktop, drag this link to your bookmarks bar, or copy its code into a bookmark.
+      </p>
+      <a
+        ref={link}
+        draggable
+        onClick={(e) => e.preventDefault()}
+        className="inline-flex text-sm font-medium text-primary hover:underline"
+      >
+        Subscribe in Mood Reader
+      </a>
+      <div className="space-y-1">
+        <div className="flex items-center gap-2">
+          <input
+            ref={field}
+            readOnly
+            value={href}
+            aria-label="Bookmarklet code"
+            aria-describedby={manual ? 'bookmarklet-copy-hint' : undefined}
+            onFocus={(e) => e.currentTarget.select()}
+            className="h-8 min-w-0 flex-1 rounded-md border bg-muted/40 px-2 font-mono text-xs"
+          />
+          <Button type="button" variant="outline" size="sm" onClick={copy}>
+            {copied ? 'Copied' : 'Copy code'}
+          </Button>
+        </div>
+        {manual && (
+          <p id="bookmarklet-copy-hint" role="status" className="text-xs text-muted-foreground">
+            This browser cannot copy here. The code is selected: press Ctrl+C (or ⌘C) to copy it.
+          </p>
+        )}
+      </div>
+    </section>
+  );
+}
+
 export function SettingsPage() {
   const { settings, update } = useSettings();
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => update({ [key]: value });
@@ -918,6 +986,8 @@ export function SettingsPage() {
         <RulesSection />
 
         <InstallAppSection />
+
+        <ShareTargetSection />
 
         <section className="rounded-lg border p-4">
           <h2 className="font-medium">Import subscriptions</h2>

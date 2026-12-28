@@ -19,13 +19,13 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-function renderDialog() {
+function renderDialog(props: Partial<Parameters<typeof SubscribeDialog>[0]> = {}) {
   const qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
   qc.setQueryData(['folders'], { items: [] });
   const onSubscribed = vi.fn();
   render(
     <QueryClientProvider client={qc}>
-      <SubscribeDialog open onOpenChange={vi.fn()} onSubscribed={onSubscribed} />
+      <SubscribeDialog open onOpenChange={vi.fn()} onSubscribed={onSubscribed} {...props} />
     </QueryClientProvider>,
   );
   return onSubscribed;
@@ -69,4 +69,14 @@ test('the box says what it accepts', () => {
   expect(input()).toHaveAccessibleDescription(
     'Works with blogs, podcasts, YouTube channels, Mastodon and Bluesky profiles (@user@instance works too).',
   );
+});
+
+test('a share-target URL prefills the box and auto-submits once', async () => {
+  const onSubscribed = renderDialog({
+    initialUrl: 'https://example.com/post',
+    autoSubmit: true,
+  });
+  expect(input()).toHaveValue('https://example.com/post');
+  await waitFor(() => expect(onSubscribed).toHaveBeenCalledWith('f1'));
+  expect(posted()).toEqual(['https://example.com/post']);
 });

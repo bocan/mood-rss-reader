@@ -23,7 +23,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
-import { Link } from 'react-router';
+import { Link, useLocation, useNavigate } from 'react-router';
 import { AppShell } from '@/components/layout/AppShell';
 import { MobileNav } from '@/components/layout/MobileNav';
 import { mobileNavTab } from '@/components/layout/mobile-nav-tab';
@@ -96,6 +96,7 @@ import {
 } from '@/lib/folders';
 import { useProfile } from '@/lib/profile';
 import { useExpandedFolders } from '@/lib/sidebar-expanded';
+import { resolveSharedUrl } from '@/lib/share-target';
 import { useSettings } from '@/lib/settings';
 import { SORT_LABELS } from '@/lib/sort-order';
 import { FEED_SORT_STORAGE_KEY } from '@/lib/storage-keys';
@@ -132,6 +133,8 @@ export function ReaderPage() {
   const { collapsed, toggle: toggleSidebar } = useSidebar();
   const { settings, update: updateSettings } = useSettings();
   const { data: me } = useSession();
+  const location = useLocation();
+  const navigate = useNavigate();
 
   // Phone-only stacked navigation: feeds -> list (-> reader, driven by the
   // ?article param). Starts on the feed picker, which desktop keeps in the
@@ -352,7 +355,21 @@ export function ReaderPage() {
     goToList();
   };
 
-  const [addOpen, setAddOpen] = useState(false);
+  // PWA share target / bookmarklet: /subscribe?url=... opens the dialog
+  // pre-filled and submits it once. A new navigation may reuse this component.
+  const shareTarget = location.pathname === '/subscribe';
+  const [addOpen, setAddOpen] = useState(shareTarget);
+  const [subscribePrefill, setSubscribePrefill] = useState(() =>
+    shareTarget ? (resolveSharedUrl(location.search) ?? '') : '',
+  );
+  const shareLocationKey = shareTarget ? `${location.key}:${location.search}` : null;
+  const lastShareLocation = useRef<string | null>(shareLocationKey);
+  useEffect(() => {
+    if (!shareLocationKey || lastShareLocation.current === shareLocationKey) return;
+    lastShareLocation.current = shareLocationKey;
+    setSubscribePrefill(resolveSharedUrl(location.search) ?? '');
+    setAddOpen(true);
+  }, [shareLocationKey, location.search]);
   const [importOpen, setImportOpen] = useState(false);
   const [newFolderOpen, setNewFolderOpen] = useState(false);
   const [overlayOpen, setOverlayOpen] = useState(false);
@@ -906,8 +923,16 @@ export function ReaderPage() {
     >
       <SubscribeDialog
         open={addOpen}
-        onOpenChange={setAddOpen}
-        onSubscribed={(feedId) => pickScope(() => setFilters({ feedId, sort: 'newest' }))}
+        initialUrl={subscribePrefill}
+        autoSubmit={shareTarget}
+        onOpenChange={(open) => {
+          setAddOpen(open);
+          if (!open && shareTarget) navigate('/', { replace: true });
+        }}
+        onSubscribed={(feedId) => {
+          pickScope(() => setFilters({ feedId, sort: 'newest' }));
+          if (shareTarget) navigate('/', { replace: true });
+        }}
       />
       <ImportOpmlDialog open={importOpen} onOpenChange={setImportOpen} />
       <ShortcutsOverlay open={overlayOpen} onOpenChange={setOverlayOpen} />

@@ -1,6 +1,7 @@
 import { Navigate, Route, Routes, useLocation } from 'react-router';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { useSession } from '@/lib/auth';
+import { loginRedirectPath, postLoginPath } from '@/lib/login-redirect';
 import { AdminPage } from '@/routes/AdminPage';
 import { LoginPage } from '@/routes/LoginPage';
 import { ReaderPage } from '@/routes/ReaderPage';
@@ -14,6 +15,8 @@ export function App() {
   // link's ?article= on the way back.
   const { data: user, isPending, isPaused, isError } = useSession();
   const location = useLocation();
+  const next = postLoginPath(location.search);
+  const loginPath = loginRedirectPath(location.pathname, location.search);
 
   if (isPending && isPaused) {
     return (
@@ -42,18 +45,26 @@ export function App() {
   return (
     <ErrorBoundary resetKey={`${location.pathname}${location.search}`}>
       <Routes>
-        <Route path="/login" element={user ? <Navigate to="/" replace /> : <LoginPage />} />
-        <Route path="/register" element={user ? <Navigate to="/" replace /> : <LoginPage />} />
+        <Route path="/login" element={user ? <Navigate to={next} replace /> : <LoginPage />} />
+        <Route path="/register" element={user ? <Navigate to={next} replace /> : <LoginPage />} />
         <Route path="/reset-password" element={<ResetPasswordPage />} />
-        <Route path="/" element={user ? <ReaderPage /> : <Navigate to="/login" replace />} />
+        <Route
+          path="/subscribe"
+          element={user ? <ReaderPage /> : <Navigate to={loginPath} replace />}
+        />
+        <Route path="/" element={user ? <ReaderPage /> : <Navigate to={loginPath} replace />} />
         <Route
           path="/settings"
-          element={user ? <SettingsPage /> : <Navigate to="/login" replace />}
+          element={user ? <SettingsPage /> : <Navigate to={loginPath} replace />}
         />
         <Route
           path="/admin"
           element={
-            user?.role === 'admin' ? <AdminPage /> : <Navigate to={user ? '/' : '/login'} replace />
+            user?.role === 'admin' ? (
+              <AdminPage />
+            ) : (
+              <Navigate to={user ? '/' : loginPath} replace />
+            )
           }
         />
         <Route path="*" element={<Navigate to="/" replace />} />

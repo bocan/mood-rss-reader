@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { AmbiguousFeedError, FeedCandidate } from '@rss/shared';
 import { FolderOptions } from '@/components/feed/folder-options';
 import { Button } from '@/components/ui/button';
@@ -22,6 +22,10 @@ interface SubscribeDialogProps {
   /** Called with the (possibly pre-existing) feed id after a successful add,
    *  so the reader can navigate straight to it. */
   onSubscribed?: (feedId: string) => void;
+  /** Prefill for the URL box, e.g. from the PWA share target. */
+  initialUrl?: string;
+  /** Submit initialUrl as soon as the dialog opens. */
+  autoSubmit?: boolean;
 }
 
 /** Sentinel select value for "create a folder from the name typed below". */
@@ -32,13 +36,20 @@ const inputClass = cn(
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
 );
 
-export function SubscribeDialog({ open, onOpenChange, onSubscribed }: SubscribeDialogProps) {
+export function SubscribeDialog({
+  open,
+  onOpenChange,
+  onSubscribed,
+  initialUrl,
+  autoSubmit = false,
+}: SubscribeDialogProps) {
   const [url, setUrl] = useState('');
   const [candidates, setCandidates] = useState<FeedCandidate[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   // '' = no folder, a folder id, or NEW_FOLDER (name comes from newFolderName).
   const [folderChoice, setFolderChoice] = useState('');
   const [newFolderName, setNewFolderName] = useState('');
+  const autoSubmitted = useRef(false);
   const subscribe = useSubscribe({ inlineError: true });
   const createFolder = useCreateFolder();
   const { data: foldersData } = useFolders();
@@ -52,6 +63,7 @@ export function SubscribeDialog({ open, onOpenChange, onSubscribed }: SubscribeD
       setError(null);
       setFolderChoice('');
       setNewFolderName('');
+      autoSubmitted.current = false;
     }
   }, [open]);
 
@@ -111,6 +123,16 @@ export function SubscribeDialog({ open, onOpenChange, onSubscribed }: SubscribeD
     }
     void submit(target);
   }
+
+  // Keep the latest submit closure for the one-shot share-target auto-submit.
+  const submitRef = useRef(submit);
+  submitRef.current = submit;
+  useEffect(() => {
+    if (!open || !autoSubmit || !initialUrl || autoSubmitted.current) return;
+    autoSubmitted.current = true;
+    setUrl(initialUrl);
+    void submitRef.current(initialUrl);
+  }, [open, autoSubmit, initialUrl]);
 
   const busy = subscribe.isPending || createFolder.isPending;
 

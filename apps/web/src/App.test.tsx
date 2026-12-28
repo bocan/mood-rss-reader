@@ -79,6 +79,38 @@ test('no redirect to /login while the cache is still restoring', () => {
   expect(screen.getByTestId('where')).toHaveTextContent('/?article=a1');
 });
 
+test('a signed-out share target goes to login and keeps the subscribe URL', () => {
+  const qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+  qc.setQueryData(['auth', 'me'], null);
+  const target = '/subscribe?url=https%3A%2F%2Fexample.com%2Fpost&title=Post';
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={[target]}>
+        <App />
+        <Where />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  expect(screen.getByText('login')).toBeInTheDocument();
+  expect(screen.getByTestId('where').textContent).toBe(`/login?next=${encodeURIComponent(target)}`);
+});
+
+test('a signed-in login redirect returns to the preserved subscribe target', () => {
+  const qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+  qc.setQueryData(['auth', 'me'], { id: 'u1', role: 'user' });
+  const target = '/subscribe?url=https%3A%2F%2Fexample.com%2Fpost&title=Post';
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={[`/login?next=${encodeURIComponent(target)}`]}>
+        <App />
+        <Where />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  expect(screen.getByText('reader')).toBeInTheDocument();
+  expect(screen.getByTestId('where').textContent).toBe(target);
+});
+
 test('a known user on a deep link stays on it', () => {
   const qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
   qc.setQueryData(['auth', 'me'], { id: 'u1', role: 'user' });

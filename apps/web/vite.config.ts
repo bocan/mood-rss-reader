@@ -26,6 +26,17 @@ export default defineConfig({
         start_url: '/',
         scope: '/',
         orientation: 'portrait-primary',
+        // Android share sheet: a shared page opens /subscribe with the URL,
+        // title, and text as query parameters. The app extracts the URL.
+        share_target: {
+          action: '/subscribe',
+          method: 'GET',
+          params: {
+            title: 'title',
+            text: 'text',
+            url: 'url',
+          },
+        },
         // The manifest cannot read the oklch tokens in src/index.css, so these
         // are static hex approximations of the light --background / --primary.
         theme_color: '#ffffff',

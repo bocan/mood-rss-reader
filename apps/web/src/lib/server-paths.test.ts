@@ -23,7 +23,16 @@ test('the API, WebSub callbacks, and health checks are server paths', () => {
 });
 
 test('the app routes are not, so they still work offline', () => {
-  for (const path of ['/', '/login', '/register', '/settings', '/admin', '/user', '/healthz/x']) {
+  for (const path of [
+    '/',
+    '/login',
+    '/register',
+    '/subscribe',
+    '/settings',
+    '/admin',
+    '/user',
+    '/healthz/x',
+  ]) {
     expect(isServerPath(path), path).toBe(false);
   }
 });
