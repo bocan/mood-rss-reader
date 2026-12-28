@@ -1,7 +1,18 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useState } from 'react';
 import { expect, test, vi } from 'vitest';
 import { ShortcutsOverlay } from './ShortcutsOverlay';
 import { SHORTCUTS } from '@/lib/shortcuts/registry';
+
+function ShortcutsHarness() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button onClick={() => setOpen(true)}>Open shortcuts</button>
+      <ShortcutsOverlay open={open} onOpenChange={setOpen} />
+    </>
+  );
+}
 
 test('renders nothing when closed', () => {
   const { container } = render(<ShortcutsOverlay open={false} onOpenChange={vi.fn()} />);
@@ -31,4 +42,18 @@ test('a chord that repeats a key renders both keys, with no React warning', () =
   // React reports a duplicate key through console.error.
   expect(error).not.toHaveBeenCalled();
   error.mockRestore();
+});
+
+test('moves focus into the dialog, closes on Escape, and returns focus', async () => {
+  render(<ShortcutsHarness />);
+  const trigger = screen.getByRole('button', { name: 'Open shortcuts' });
+  trigger.focus();
+  fireEvent.click(trigger);
+
+  const dialog = await screen.findByRole('dialog', { name: 'Keyboard shortcuts' });
+  await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement));
+
+  fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' });
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(trigger).toHaveFocus();
 });

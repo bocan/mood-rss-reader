@@ -61,15 +61,13 @@ export function ListView({
   onToggle,
 }: ViewProps) {
   return (
-    <ul role="listbox" aria-label="Articles">
+    <ul aria-label="Articles">
       {items.map((article, index) => {
         const row = deriveArticleRow(article, feeds);
         const focused = focusedId === article.id;
         return (
           <li
             key={article.id}
-            role="option"
-            aria-selected={focused}
             ref={registerRow(article.id)}
             className={cn('group/row relative', focusRing(focused))}
           >
@@ -165,8 +163,6 @@ function Card({
     // The hover slide keys on the whole card (group/row), so moving onto the
     // quick actions does not drop it back.
     <li
-      role="option"
-      aria-selected={focused}
       ref={registerRow(article.id)}
       className={cn('group/row relative rounded-lg', focusRing(focused))}
     >
@@ -261,7 +257,6 @@ export function CardsView({
 }: ViewProps) {
   return (
     <ul
-      role="listbox"
       aria-label="Articles"
       className="grid grid-cols-1 gap-3 p-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
     >
@@ -308,8 +303,6 @@ function MagazineRow({
 
   return (
     <li
-      role="option"
-      aria-selected={focused}
       ref={registerRow(article.id)}
       className={cn('group/row relative rounded-lg', focusRing(focused))}
     >
@@ -368,7 +361,7 @@ export function MagazineView({
   onToggle,
 }: ViewProps) {
   return (
-    <ul role="listbox" aria-label="Articles" className="grid grid-cols-1 gap-3 p-3 lg:grid-cols-2">
+    <ul aria-label="Articles" className="grid grid-cols-1 gap-3 p-3 lg:grid-cols-2">
       {items.map((article, index) => (
         <MagazineRow
           key={article.id}

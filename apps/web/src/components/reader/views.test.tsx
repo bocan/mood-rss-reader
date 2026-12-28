@@ -138,7 +138,8 @@ describe.each(VIEWS)('%s read tiles', (_name, View) => {
     );
     expect(tile()).toHaveClass('opacity-50');
     expect(tile()).not.toHaveClass('ring-2');
-    expect(screen.getByRole('option')).toHaveClass('ring-2');
+    expect(tile().closest('li')).toHaveClass('ring-2');
+    expect(screen.queryByRole('listbox')).toBeNull();
   });
 
   test('the open tile is not dimmed, read or not', () => {
