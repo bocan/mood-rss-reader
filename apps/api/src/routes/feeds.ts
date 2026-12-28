@@ -7,7 +7,7 @@ import {
   updateFolderSchema,
   updateSubscriptionSchema,
 } from '@rss/shared';
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { db } from '../db/index.js';
 import { feeds, filterRules, folders, savedSearches, subscriptions } from '../db/schema.js';
@@ -644,43 +644,57 @@ export async function feedRoutes(app: FastifyInstance): Promise<void> {
     const userId = request.user!.id;
     if (!UUID_RE.test(id)) return reply.code(404).send(notFound);
 
-    const [current] = await db
-      .select()
-      .from(folders)
-      .where(and(eq(folders.id, id), eq(folders.userId, userId)))
-      .limit(1);
-    if (!current) return reply.code(404).send(notFound);
+    type PatchResult =
+      | { ok: true; folder: typeof folders.$inferSelect }
+      | { ok: false; status: 404 }
+      | { ok: false; status: 400; message: string };
 
-    const invalidParent = (message: string) =>
-      reply.code(400).send({ error: 'invalid_parent', message, statusCode: 400 });
+    const result = await db.transaction(async (tx): Promise<PatchResult> => {
+      // Concurrent moves for one user must see each other's result, or A
+      // under B and B under A could both pass validation and make a cycle.
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtextextended(${`folder-tree:${userId}`}, 0))`,
+      );
 
-    // All validation before any write.
-    if (input.parentId != null) {
-      if (input.parentId === id) return invalidParent('A folder cannot be its own parent');
-
-      const [parent] = await db
-        .select({ id: folders.id, parentId: folders.parentId })
+      const [current] = await tx
+        .select()
         .from(folders)
-        .where(and(eq(folders.id, input.parentId), eq(folders.userId, userId)))
+        .where(and(eq(folders.id, id), eq(folders.userId, userId)))
         .limit(1);
-      if (!parent) return invalidParent('Unknown parent folder');
-      if (parent.parentId !== null) return invalidParent('Folders can only nest one level deep');
+      if (!current) return { ok: false, status: 404 };
 
-      // Moving a folder that has children would push them to depth 2.
-      const children = await db
-        .select({ id: folders.id })
-        .from(folders)
-        .where(and(eq(folders.parentId, id), eq(folders.userId, userId)))
-        .limit(1);
-      if (children.length > 0) {
-        return invalidParent('A folder with child folders cannot be nested');
+      const invalidParent = (message: string): PatchResult => ({
+        ok: false,
+        status: 400,
+        message,
+      });
+
+      // All validation before any write, inside the lock.
+      if (input.parentId != null) {
+        if (input.parentId === id) return invalidParent('A folder cannot be its own parent');
+
+        const [parent] = await tx
+          .select({ id: folders.id, parentId: folders.parentId })
+          .from(folders)
+          .where(and(eq(folders.id, input.parentId), eq(folders.userId, userId)))
+          .limit(1);
+        if (!parent) return invalidParent('Unknown parent folder');
+        if (parent.parentId !== null) return invalidParent('Folders can only nest one level deep');
+
+        // Moving a folder that has children would push them to depth 2.
+        const children = await tx
+          .select({ id: folders.id })
+          .from(folders)
+          .where(and(eq(folders.parentId, id), eq(folders.userId, userId)))
+          .limit(1);
+        if (children.length > 0) {
+          return invalidParent('A folder with child folders cannot be nested');
+        }
       }
-    }
 
-    const oldParentId = current.parentId;
-    const newParentId = input.parentId !== undefined ? input.parentId : oldParentId;
+      const oldParentId = current.parentId;
+      const newParentId = input.parentId !== undefined ? input.parentId : oldParentId;
 
-    await db.transaction(async (tx) => {
       const changes: Partial<typeof folders.$inferInsert> = {};
       if (input.name !== undefined) changes.name = input.name;
       if (input.parentId !== undefined) changes.parentId = input.parentId;
@@ -697,10 +711,18 @@ export async function feedRoutes(app: FastifyInstance): Promise<void> {
       if (input.parentId !== undefined || input.position !== undefined) {
         await placeFolder(tx, userId, id, newParentId, input.position);
       }
+
+      const [updated] = await tx.select().from(folders).where(eq(folders.id, id)).limit(1);
+      return { ok: true, folder: updated! };
     });
 
-    const [updated] = await db.select().from(folders).where(eq(folders.id, id)).limit(1);
-    return updated!;
+    if (!result.ok) {
+      if (result.status === 404) return reply.code(404).send(notFound);
+      return reply
+        .code(400)
+        .send({ error: 'invalid_parent', message: result.message, statusCode: 400 });
+    }
+    return result.folder;
   });
 
   // Delete a folder WITHOUT deleting its contents. Its subscriptions and child

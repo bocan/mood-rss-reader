@@ -79,6 +79,21 @@ describe('assembleFeedTree', () => {
     expect(tree.folders[0]!.folders.map((f) => f.title)).toEqual(['Child']);
   });
 
+  test('recovers folders and feeds from a parent cycle without recursing forever', () => {
+    const tree = assembleFeedTree(
+      [folder('a', 'A', 'b'), folder('b', 'B', 'a')],
+      [sub('https://a.example/rss', 'a'), sub('https://b.example/rss', 'b')],
+    );
+    expect(tree.folders).toHaveLength(1);
+    expect(tree.folders[0]!.title).toBe('A');
+    expect(tree.folders[0]!.feeds.map((f) => f.xmlUrl)).toEqual(['https://a.example/rss']);
+    expect(tree.folders[0]!.folders).toHaveLength(1);
+    expect(tree.folders[0]!.folders[0]!.title).toBe('B');
+    expect(tree.folders[0]!.folders[0]!.feeds.map((f) => f.xmlUrl)).toEqual([
+      'https://b.example/rss',
+    ]);
+  });
+
   test('carries favicons through for the blogroll page', () => {
     const tree = assembleFeedTree(
       [],
