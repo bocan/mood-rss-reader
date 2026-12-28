@@ -3,6 +3,7 @@ import {
   DENSITIES,
   MAX_ME_LINKS,
   NOTIFICATION_MODES,
+  OPML_EXPORT_FILENAME,
   READING_SIZES,
   READING_WIDTHS,
   SHARE_VISIBILITIES,
@@ -997,19 +998,26 @@ export function SettingsPage() {
           </div>
         </section>
 
-        <section className="rounded-lg border p-4">
-          <h2 className="font-medium">Export subscriptions</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Download your folders and feeds as an OPML file any reader can import.
-          </p>
-          <Button variant="outline" className="mt-3" asChild>
-            {/* A plain GET with Content-Disposition; the browser handles the save. */}
-            <a href="/api/opml/export" download="reader-subscriptions.opml">
-              <Download className="size-4" /> Download OPML
-            </a>
-          </Button>
-        </section>
+        <ExportSubscriptionsSection />
       </div>
     </AppShell>
+  );
+}
+
+/** OPML export; the server sends the same filename in Content-Disposition. */
+export function ExportSubscriptionsSection() {
+  return (
+    <section className="rounded-lg border p-4">
+      <h2 className="font-medium">Export subscriptions</h2>
+      <p className="mt-1 text-sm text-muted-foreground">
+        Download your folders and feeds as an OPML file any reader can import.
+      </p>
+      <Button variant="outline" className="mt-3" asChild>
+        {/* A plain GET with Content-Disposition; the browser handles the save. */}
+        <a href="/api/opml/export" download={OPML_EXPORT_FILENAME}>
+          <Download className="size-4" /> Download OPML
+        </a>
+      </Button>
+    </section>
   );
 }

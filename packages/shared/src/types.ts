@@ -3,6 +3,9 @@
  * Keep these framework-agnostic: no React, no Fastify, no Drizzle imports.
  */
 
+/** Filename offered by Settings OPML export and its Content-Disposition header (#411). */
+export const OPML_EXPORT_FILENAME = 'mood-reader-subscriptions.opml';
+
 /** How a list of articles is laid out. (Compact is a density now, not a view.) */
 export const VIEW_MODES = ['cards', 'list', 'magazine'] as const;
 export type ViewMode = (typeof VIEW_MODES)[number];
