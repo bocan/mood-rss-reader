@@ -226,6 +226,18 @@ describe('content distribution (POST)', () => {
     expect(res.statusCode).toBe(410);
   });
 
+  test('accepts a push larger than the old 5 MB limit when under MAX_FEED_BYTES', async () => {
+    const feed = await seedWebsubFeed({ websubState: 'active' });
+    const body =
+      '<?xml version="1.0"?><rss version="2.0"><channel><title>Big</title>' +
+      '<link>https://blog.example</link><item><guid>big</guid><title>Big post</title>' +
+      `<description>${'x'.repeat(6 * 1024 * 1024)}</description>` +
+      '</item></channel></rss>';
+    const res = await push(body, { 'x-hub-signature': signed(body) });
+    expect(res.statusCode).toBe(200);
+    expect(await db.select().from(articles).where(eq(articles.feedId, feed.id))).toHaveLength(1);
+  });
+
   test('an oversized body for a valid token gets 413 before storing', async () => {
     const feed = await seedWebsubFeed({ websubState: 'active' });
     const res = await push(Buffer.alloc(WEBSUB_BODY_LIMIT_BYTES + 1, 'x').toString('utf8'));

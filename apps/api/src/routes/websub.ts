@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { db } from '../db/index.js';
 import { feeds } from '../db/schema.js';
+import { env } from '../env.js';
 import {
   feedArticleRows,
   parseFeedString,
@@ -25,7 +26,8 @@ const verifyQuerySchema = z.object({
   'hub.lease_seconds': z.coerce.number().int().positive().max(LEASE_SECONDS_REQUESTED).optional(),
 });
 
-export const WEBSUB_BODY_LIMIT_BYTES = 5 * 1024 * 1024;
+// Match normal feed polling so a large feed can be pushed as well as polled.
+export const WEBSUB_BODY_LIMIT_BYTES = env.MAX_FEED_BYTES;
 // Explicit per-IP limit: big hubs can burst, but callbacks still stay capped
 // without sharing the global route budget.
 export const WEBSUB_CALLBACK_RATE_LIMIT = { max: 300, timeWindow: '1 minute' } as const;
