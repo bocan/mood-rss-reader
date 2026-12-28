@@ -30,6 +30,7 @@ afterAll(async () => {
 const defaultMaxFeeds = env.MAX_FEEDS_PER_USER;
 const defaultMaxSubscriptions = env.MAX_SUBSCRIPTIONS_PER_USER;
 const defaultMaxFolders = env.MAX_FOLDERS_PER_USER;
+const defaultOpmlMaxBytes = env.OPML_MAX_BYTES;
 
 beforeEach(async () => {
   await resetDb();
@@ -39,6 +40,7 @@ afterEach(() => {
   env.MAX_FEEDS_PER_USER = defaultMaxFeeds;
   env.MAX_SUBSCRIPTIONS_PER_USER = defaultMaxSubscriptions;
   env.MAX_FOLDERS_PER_USER = defaultMaxFolders;
+  env.OPML_MAX_BYTES = defaultOpmlMaxBytes;
 });
 
 const importOpml = (cookie: string, opml: string) =>
@@ -344,11 +346,24 @@ test('an oversize document is rejected with 413 before parsing', async () => {
   const res = await importOpml(cookie, justOver);
   expect(res.statusCode).toBe(413);
   expect(res.json().error).toBe('opml_too_large');
+  expect(res.json().message).toBe('OPML file is too large. The limit is 5 MB.');
 
   // Far over: Fastify's route bodyLimit rejects it before the handler runs.
   const huge = 'y'.repeat(7 * 1024 * 1024);
   const res2 = await importOpml(cookie, huge);
   expect(res2.statusCode).toBe(413);
+});
+
+test('a configured lower limit rejects the import and names the limit in MB', async () => {
+  env.OPML_MAX_BYTES = 1024 * 1024;
+  const user = await seedUser();
+  const cookie = await loginAs(user);
+  const over = `<opml><body>${'x'.repeat(1024 * 1024)}</body></opml>`;
+
+  const res = await importOpml(cookie, over);
+  expect(res.statusCode).toBe(413);
+  expect(res.json().error).toBe('opml_too_large');
+  expect(res.json().message).toBe('OPML file is too large. The limit is 1 MB.');
 });
 
 test('export produces OPML with the right headers and nesting', async () => {

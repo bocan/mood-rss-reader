@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { adminRoutes } from './admin.js';
 import { articleRoutes } from './articles.js';
 import { authRoutes } from './auth.js';
+import { configRoutes } from './config.js';
 import { countsRoutes } from './counts.js';
 import { feedRoutes } from './feeds.js';
 import { healthRoutes } from './health.js';
@@ -15,6 +16,7 @@ import { websubRoutes } from './websub.js';
 /** Registers every API route under the given instance (mounted at /api). */
 export async function registerRoutes(app: FastifyInstance): Promise<void> {
   await app.register(healthRoutes);
+  await app.register(configRoutes);
   await app.register(authRoutes);
   await app.register(adminRoutes);
   await app.register(feedRoutes);

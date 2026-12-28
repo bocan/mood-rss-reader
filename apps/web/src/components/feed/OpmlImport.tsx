@@ -1,13 +1,11 @@
-import { describeFeedError, type ImportOpmlResult } from '@rss/shared';
+import { describeFeedError, formatMegabytes, type ImportOpmlResult } from '@rss/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { api, ApiRequestError } from '@/lib/api';
-
-/** Mirrors the server's OPML_MAX_BYTES default so we fail fast client-side. */
-const MAX_BYTES = 5 * 1024 * 1024;
+import { fetchInstanceConfig, useInstanceConfig } from '@/lib/instance-config';
 
 const DESCRIPTION =
   'Pick an OPML file exported from another reader. Folders and nesting are preserved, and feeds you already follow are skipped.';
@@ -18,10 +16,12 @@ const DESCRIPTION =
  */
 export function OpmlImportPanel({ autoFocus = false }: { autoFocus?: boolean }) {
   const queryClient = useQueryClient();
+  const { data: config } = useInstanceConfig();
   const fileRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ImportOpmlResult | null>(null);
   const [showFailures, setShowFailures] = useState(false);
+  const maxBytes = config?.opmlMaxBytes;
 
   const importOpml = useMutation({
     meta: { inlineError: true },
@@ -34,11 +34,28 @@ export function OpmlImportPanel({ autoFocus = false }: { autoFocus?: boolean }) 
       queryClient.invalidateQueries({ queryKey: ['folders'] });
       queryClient.invalidateQueries({ queryKey: ['counts'] });
     },
-    onError: (err) =>
+    onError: (err) => {
+      if (!(err instanceof ApiRequestError)) {
+        setError('Import failed');
+        return;
+      }
       setError(
-        err instanceof ApiRequestError ? (err.body?.message ?? err.message) : 'Import failed',
-      ),
+        err.status === 413 && !err.body?.message
+          ? 'That file is larger than the allowed OPML import limit.'
+          : (err.body?.message ?? err.message),
+      );
+    },
   });
+
+  async function resolveMaxBytes(): Promise<number | null> {
+    if (typeof maxBytes === 'number') return maxBytes;
+    try {
+      const config = await fetchInstanceConfig(queryClient);
+      return typeof config.opmlMaxBytes === 'number' ? config.opmlMaxBytes : null;
+    } catch {
+      return null;
+    }
+  }
 
   async function onPick(input: HTMLInputElement) {
     const file = input.files?.[0];
@@ -46,8 +63,15 @@ export function OpmlImportPanel({ autoFocus = false }: { autoFocus?: boolean }) 
     setResult(null);
     try {
       if (!file) return;
-      if (file.size > MAX_BYTES) {
-        setError(`That file is ${(file.size / 1024 / 1024).toFixed(1)} MB; the limit is 5 MB.`);
+      const limit = await resolveMaxBytes();
+      if (limit === null) {
+        setError('Could not check the OPML size limit. Try again.');
+        return;
+      }
+      if (file.size > limit) {
+        setError(
+          `That file is ${formatMegabytes(file.size)}; the limit is ${formatMegabytes(limit)}.`,
+        );
         return;
       }
       let text: string;
@@ -82,6 +106,12 @@ export function OpmlImportPanel({ autoFocus = false }: { autoFocus?: boolean }) 
         <Upload className="size-4" />
         {importOpml.isPending ? 'Importing…' : 'Choose OPML file'}
       </Button>
+
+      {typeof maxBytes === 'number' && (
+        <p className="mt-2 text-xs text-muted-foreground">
+          Maximum file size: {formatMegabytes(maxBytes)}.
+        </p>
+      )}
 
       {error && <p className="mt-3 text-sm text-destructive">{error}</p>}
 

@@ -29,6 +29,7 @@ describe('shouldCacheOfflineApiRequest', () => {
     for (const path of [
       '/api/auth/me',
       '/api/auth/registration-mode',
+      '/api/config',
       '/api/admin/users',
       '/api/admin/invites',
       '/api/profile',
