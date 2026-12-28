@@ -10,7 +10,8 @@ import { db } from '../db/index.js';
 import { feeds, folders, subscriptions } from '../db/schema.js';
 import { env } from '../env.js';
 import { errorMessage } from '../lib/error-message.js';
-import { fetchAndStoreFeed, normalizeFeedUrl } from '../lib/feed-fetch.js';
+import { createFeedAndFetch } from '../lib/feed-create.js';
+import { normalizeFeedUrl } from '../lib/feed-fetch.js';
 import { applyRulesToNewSubscription } from '../lib/rules.js';
 import { buildOpml, OpmlParseError, parseOpml, type OpmlOutline } from '../lib/opml.js';
 import { buildUserFeedTree } from '../lib/opml-tree.js';
@@ -207,36 +208,24 @@ export async function opmlRoutes(app: FastifyInstance): Promise<void> {
           } else {
             // Refuse early, before a slow fetch. The subscribe below is what
             // takes a slot, so a dead feed never holds one from a good feed.
-            const quota = (await subscriptionQuotaError(userId)) ?? (await feedQuotaError(userId));
-            if (quota) {
-              fail(quota.message);
+            const created = await createFeedAndFetch(
+              userId,
+              item.xmlUrl,
+              async () => (await subscriptionQuotaError(userId)) ?? (await feedQuotaError(userId)),
+            );
+            if (created.kind === 'quota') {
+              fail(created.error.message);
               return;
             }
-
-            const [inserted] = await db
-              .insert(feeds)
-              .values({ feedUrl: item.xmlUrl, createdByUserId: userId })
-              .onConflictDoUpdate({ target: feeds.feedUrl, set: { updatedAt: new Date() } })
-              .returning();
-            feedId = inserted!.id;
-            newFeedId = feedId;
-            // Populate metadata + initial articles. Records fetch errors on the
-            // row rather than throwing, matching POST /feeds.
-            await fetchAndStoreFeed(inserted!);
-
             // Reject a brand-new feed whose very first fetch failed (unreachable,
-            // not a feed, unparseable): don't import it, and drop the orphan row
-            // if nobody else has raced a subscription onto it.
-            const [after] = await db
-              .select({ lastError: feeds.lastError })
-              .from(feeds)
-              .where(eq(feeds.id, feedId))
-              .limit(1);
-            if (after?.lastError) {
-              await dropNewFeedIfUnused(feedId);
-              fail(after.lastError);
+            // not a feed, unparseable): don't import it, and the helper drops the
+            // orphan row if nobody else has raced a subscription onto it.
+            if (created.kind === 'invalid') {
+              fail(created.lastError);
               return;
             }
+            feedId = created.feed.id;
+            newFeedId = feedId;
           }
 
           // Already subscribed (before the import, through an OPML that lists the

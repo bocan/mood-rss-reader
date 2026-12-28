@@ -12,6 +12,7 @@ import type { FastifyInstance } from 'fastify';
 import { db } from '../db/index.js';
 import { feeds, filterRules, folders, savedSearches, subscriptions } from '../db/schema.js';
 import { deleteFeedIfUnused } from '../lib/feed-cleanup.js';
+import { createFeedAndFetch } from '../lib/feed-create.js';
 import { discoverFeedCandidates, fetchAndStoreFeed, normalizeFeedUrl } from '../lib/feed-fetch.js';
 import { outboundRateLimit } from '../lib/outbound-rate-limit.js';
 import {
@@ -273,25 +274,18 @@ export async function feedRoutes(app: FastifyInstance): Promise<void> {
         if (existing) {
           feedRow = existing;
         } else {
-          const feedQuota = await feedQuotaError(userId);
-          if (feedQuota) return reply.code(400).send(feedQuota);
-          const [inserted] = await db
-            .insert(feeds)
-            .values({ feedUrl, createdByUserId: userId })
-            .onConflictDoUpdate({ target: feeds.feedUrl, set: { updatedAt: new Date() } })
-            .returning();
-          newFeedId = inserted!.id;
-          await fetchAndStoreFeed(inserted!);
-          feedRow = (await db.select().from(feeds).where(eq(feeds.id, inserted!.id)).limit(1))[0]!;
-          if (feedRow.lastError) {
-            // Not a valid/reachable feed: drop the row we just made and reject.
-            await dropNewFeedIfUnused(newFeedId);
+          const created = await createFeedAndFetch(userId, feedUrl, () => feedQuotaError(userId));
+          if (created.kind === 'quota') return reply.code(400).send(created.error);
+          if (created.kind === 'invalid') {
+            // Not a valid/reachable feed: helper dropped the row it just made.
             return reply.code(422).send({
               error: 'invalid_feed',
-              message: `Could not fetch a valid feed at that URL: ${feedRow.lastError}`,
+              message: `Could not fetch a valid feed at that URL: ${created.lastError}`,
               statusCode: 422,
             });
           }
+          newFeedId = created.feed.id;
+          feedRow = created.feed;
         }
       }
 
@@ -424,25 +418,20 @@ export async function feedRoutes(app: FastifyInstance): Promise<void> {
       let newFeedId: string | null = null;
       if (!target) {
         // The move gives up the old feed, so that one does not count.
-        const feedQuota = await feedQuotaError(userId, sub.feedId);
-        if (feedQuota) return reply.code(400).send(feedQuota);
-        const [created] = await db
-          .insert(feeds)
-          .values({ feedUrl, createdByUserId: userId })
-          .onConflictDoUpdate({ target: feeds.feedUrl, set: { updatedAt: new Date() } })
-          .returning();
-        newFeedId = created!.id;
-        await fetchAndStoreFeed(created!);
-        [target] = await db.select().from(feeds).where(eq(feeds.id, created!.id)).limit(1);
-        if (target!.lastError) {
-          // Not a valid/reachable feed: drop the orphan row we just made and reject.
-          await dropNewFeedIfUnused(newFeedId);
+        const created = await createFeedAndFetch(userId, feedUrl, () =>
+          feedQuotaError(userId, sub.feedId),
+        );
+        if (created.kind === 'quota') return reply.code(400).send(created.error);
+        if (created.kind === 'invalid') {
+          // Not a valid/reachable feed: helper dropped the orphan row it just made.
           return reply.code(422).send({
             error: 'invalid_feed',
-            message: `Could not fetch a valid feed at that URL: ${target!.lastError}`,
+            message: `Could not fetch a valid feed at that URL: ${created.lastError}`,
             statusCode: 422,
           });
         }
+        newFeedId = created.feed.id;
+        target = created.feed;
       } else if (target.lastFetchedAt === null) {
         await fetchAndStoreFeed(target);
       }
