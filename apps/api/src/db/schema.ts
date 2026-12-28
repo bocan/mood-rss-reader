@@ -79,6 +79,28 @@ export const sessions = pgTable(
   ],
 );
 
+// Single-use password reset links created by an admin. Only the SHA-256 hash
+// of the opaque token is stored; the raw token is shown once on creation.
+export const passwordResetTokens = pgTable(
+  'password_reset_tokens',
+  {
+    tokenHash: text().primaryKey(),
+    userId: uuid()
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    createdByUserId: uuid()
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    expiresAt: timestamp({ withTimezone: true }).notNull(),
+    usedAt: timestamp({ withTimezone: true }),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('password_reset_tokens_user_id_idx').on(t.userId),
+    index('password_reset_tokens_expires_at_idx').on(t.expiresAt),
+  ],
+);
+
 // Server-persisted preferences (SPEC-011). One row per user, created lazily on
 // first PUT; a missing row reads back as DEFAULT_SETTINGS. Column defaults must
 // equal @rss/shared's DEFAULT_SETTINGS.

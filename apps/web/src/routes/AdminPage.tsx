@@ -2,6 +2,7 @@ import {
   REGISTRATION_MODES,
   type AdminUser,
   type InviteDto,
+  type PasswordResetLinkDto,
   type RegistrationMode,
   type UserRole,
 } from '@rss/shared';
@@ -14,6 +15,7 @@ import {
   useAdminSettings,
   useAdminUsers,
   useCreateInvite,
+  useCreatePasswordReset,
   useDeleteInvite,
   useDeleteUser,
   useInvites,
@@ -242,10 +244,12 @@ function UsersSection() {
   );
 }
 
-function UserRow({ user, isSelf }: { user: AdminUser; isSelf: boolean }) {
+export function UserRow({ user, isSelf }: { user: AdminUser; isSelf: boolean }) {
   const update = useUpdateUser();
   const del = useDeleteUser();
+  const reset = useCreatePasswordReset();
   const [confirming, setConfirming] = useState(false);
+  const [resetLink, setResetLink] = useState<PasswordResetLinkDto | null>(null);
   const disabled = user.disabledAt !== null;
   // The current admin cannot demote, disable, or delete themselves here.
   const selfLock = isSelf;
@@ -287,6 +291,19 @@ function UserRow({ user, isSelf }: { user: AdminUser; isSelf: boolean }) {
         {disabled ? 'Enable' : 'Disable'}
       </Button>
 
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={reset.isPending}
+        onClick={() =>
+          reset.mutate(user.id, {
+            onSuccess: (data) => setResetLink(data),
+          })
+        }
+      >
+        {reset.isPending ? 'Creating…' : 'Reset password'}
+      </Button>
+
       {confirming ? (
         <span className="flex items-center gap-1">
           <Button
@@ -312,6 +329,19 @@ function UserRow({ user, isSelf }: { user: AdminUser; isSelf: boolean }) {
         >
           <Trash2 className="size-4 text-destructive" />
         </Button>
+      )}
+
+      {resetLink && (
+        <div className="basis-full space-y-1">
+          <p className="text-xs text-muted-foreground">
+            One-time link for {user.displayName}. Expires {fmtDate(resetLink.expiresAt)}.
+          </p>
+          <CopyLink
+            link={resetLink.link}
+            label="Password reset link"
+            descriptionId={`reset-copy-${user.id}`}
+          />
+        </div>
       )}
     </div>
   );
@@ -424,11 +454,19 @@ export function InvitesSection() {
 }
 
 /**
- * The invite link, always visible in a read-only field (#50). On plain HTTP
- * there is no `navigator.clipboard`, so Copy then selects the text and says
- * how to copy it by hand.
+ * A link shown once in a read-only field (#50). On plain HTTP there is no
+ * `navigator.clipboard`, so Copy selects the text and says how to copy it by
+ * hand.
  */
-function InviteLink({ link }: { link: string }) {
+function CopyLink({
+  link,
+  label,
+  descriptionId,
+}: {
+  link: string;
+  label: string;
+  descriptionId: string;
+}) {
   const [copied, setCopied] = useState(false);
   const [manual, setManual] = useState(false);
   const field = useRef<HTMLInputElement>(null);
@@ -448,14 +486,14 @@ function InviteLink({ link }: { link: string }) {
   }
 
   return (
-    <div className="basis-full space-y-1">
+    <div className="space-y-1">
       <div className="flex items-center gap-2">
         <input
           ref={field}
           readOnly
           value={url}
-          aria-label="Invite link"
-          aria-describedby={manual ? `invite-copy-${link}` : undefined}
+          aria-label={label}
+          aria-describedby={manual ? descriptionId : undefined}
           onFocus={(e) => e.currentTarget.select()}
           className="h-8 min-w-0 flex-1 rounded-md border bg-muted/40 px-2 font-mono text-xs"
         />
@@ -465,10 +503,14 @@ function InviteLink({ link }: { link: string }) {
         </Button>
       </div>
       {manual && (
-        <p id={`invite-copy-${link}`} role="status" className="text-xs text-muted-foreground">
+        <p id={descriptionId} role="status" className="text-xs text-muted-foreground">
           This browser cannot copy here. The link is selected: press Ctrl+C (or ⌘C) to copy it.
         </p>
       )}
     </div>
   );
+}
+
+function InviteLink({ link }: { link: string }) {
+  return <CopyLink link={link} label="Invite link" descriptionId={`invite-copy-${link}`} />;
 }

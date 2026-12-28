@@ -48,3 +48,10 @@ export const changePasswordSchema = z.object({
   newPassword: z.string().min(8).max(256),
 });
 export type ChangePasswordInput = z.infer<typeof changePasswordSchema>;
+
+/** One-time admin-created password reset link redemption. */
+export const resetPasswordSchema = z.object({
+  token: z.string().trim().min(1).max(256),
+  newPassword: z.string().min(8).max(256),
+});
+export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;

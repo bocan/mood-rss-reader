@@ -140,6 +140,11 @@ export function LoginPage() {
                 </button>
               )
             )}
+            {mode === 'login' && (
+              <p className="mt-3 text-center text-xs text-muted-foreground">
+                Forgot your password? Ask an instance admin for a reset link.
+              </p>
+            )}
           </>
         )}
       </div>

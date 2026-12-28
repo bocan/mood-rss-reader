@@ -1,12 +1,14 @@
+import { randomBytes } from 'node:crypto';
 import type { RegistrationMode } from '@rss/shared';
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'vitest';
 import { buildApp } from '../app.js';
 import { db } from '../db/index.js';
-import { appSettings, invites, users } from '../db/schema.js';
+import { appSettings, invites, passwordResetTokens, users } from '../db/schema.js';
 import { env } from '../env.js';
 import { resetLoginThrottle } from '../lib/login-throttle.js';
+import { hashPasswordResetToken } from '../lib/password-reset.js';
 import { loginAs, resetDb, seedAdmin, seedInvite, seedUser } from '../../test/helpers.js';
 
 let app: FastifyInstance;
@@ -456,6 +458,118 @@ test('change-password requires auth', async () => {
     remoteAddress: testIp,
   });
   expect(res.statusCode).toBe(401);
+});
+
+// --- Password reset links -------------------------------------------------
+
+const resetPassword = (token: string, newPassword: string, ip = testIp) =>
+  app.inject({
+    method: 'POST',
+    url: '/api/auth/reset-password',
+    payload: { token, newPassword },
+    remoteAddress: ip,
+  });
+
+async function seedResetToken(
+  userId: string,
+  overrides: Partial<typeof passwordResetTokens.$inferInsert> = {},
+) {
+  const token = randomBytes(24).toString('base64url');
+  await db.insert(passwordResetTokens).values({
+    tokenHash: hashPasswordResetToken(token),
+    userId,
+    createdByUserId: userId,
+    expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+    ...overrides,
+  });
+  return token;
+}
+
+test('a valid reset link sets a new password, consumes the token, and swaps sessions', async () => {
+  const created = await register();
+  const user = created.json() as { id: string };
+  const oldCookie = `rss_session=${created.cookies.find((c) => c.name === 'rss_session')!.value}`;
+  const otherCookie = await loginAs(user);
+  const token = await seedResetToken(user.id);
+
+  const res = await resetPassword(token, 'brandnewpass9');
+  expect(res.statusCode).toBe(200);
+  expect(res.json()).toMatchObject({ id: user.id, username: 'alice' });
+  const freshCookie = res.cookies.find((c) => c.name === 'rss_session')?.value;
+  expect(freshCookie).toBeTruthy();
+  expect((await me(`rss_session=${freshCookie}`)).statusCode).toBe(200);
+  expect((await me(oldCookie)).statusCode).toBe(401);
+  expect((await me(otherCookie)).statusCode).toBe(401);
+  expect((await login('alice', 'supersecret1')).statusCode).toBe(401);
+  expect((await login('alice', 'brandnewpass9')).statusCode).toBe(200);
+
+  // Single use.
+  expect((await resetPassword(token, 'anotherpass9')).statusCode).toBe(400);
+  const [row] = await db
+    .select()
+    .from(passwordResetTokens)
+    .where(eq(passwordResetTokens.userId, user.id));
+  expect(row!.usedAt).not.toBeNull();
+});
+
+test('an expired reset link is refused and leaves the old password working', async () => {
+  const created = await register();
+  const user = created.json() as { id: string };
+  const token = await seedResetToken(user.id, { expiresAt: new Date(Date.now() - 1000) });
+
+  const res = await resetPassword(token, 'brandnewpass9');
+  expect(res.statusCode).toBe(400);
+  expect(res.json().error).toBe('invalid_reset_token');
+  expect((await login('alice', 'supersecret1')).statusCode).toBe(200);
+  expect((await login('alice', 'brandnewpass9')).statusCode).toBe(401);
+});
+
+test('a reset token changes only its own user account', async () => {
+  const alice = (await register()).json() as { id: string };
+  const bob = (
+    await register({ email: 'b@example.com', username: 'bob', displayName: 'Bob' })
+  ).json() as { id: string };
+  const token = await seedResetToken(bob.id);
+
+  const res = await resetPassword(token, 'bobnewpass99');
+  expect(res.statusCode).toBe(200);
+  expect(res.json().username).toBe('bob');
+  expect((await login('alice', 'supersecret1')).statusCode).toBe(200);
+  expect((await login('bob', 'bobnewpass99')).statusCode).toBe(200);
+
+  const [row] = await db
+    .select()
+    .from(passwordResetTokens)
+    .where(eq(passwordResetTokens.userId, bob.id));
+  expect(row!.userId).toBe(bob.id);
+  expect(row!.userId).not.toBe(alice.id);
+});
+
+test('a disabled account cannot redeem a reset link or consume it', async () => {
+  const created = await register();
+  const user = created.json() as { id: string };
+  await db.update(users).set({ disabledAt: new Date() }).where(eq(users.id, user.id));
+  const token = await seedResetToken(user.id);
+
+  const res = await resetPassword(token, 'brandnewpass9');
+  expect(res.statusCode).toBe(403);
+  expect(res.json().error).toBe('account_disabled');
+  const [row] = await db
+    .select()
+    .from(passwordResetTokens)
+    .where(eq(passwordResetTokens.userId, user.id));
+  expect(row!.usedAt).toBeNull();
+});
+
+test('reset-password validates its body and rate limits attempts', async () => {
+  expect((await resetPassword('', 'brandnewpass9')).statusCode).toBe(400);
+  expect((await resetPassword('nope', 'short')).statusCode).toBe(400);
+
+  const ip = '203.0.113.200';
+  for (let i = 0; i < 10; i++) {
+    expect((await resetPassword(`unknown-${i}`, 'brandnewpass9', ip)).statusCode).toBe(400);
+  }
+  expect((await resetPassword('unknown-10', 'brandnewpass9', ip)).statusCode).toBe(429);
 });
 
 // --- Abuse controls (GHSA-9vrr-gp86-v4vw) --------------------------------
